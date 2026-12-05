@@ -8,6 +8,7 @@
 #   schedule           every 6 hours on main: "plan" reads the upstream releases, then each
 #                      channel runs build-channel.yml (check -> build -> release, or an issue
 #                      on failure). A channel whose release tag already exists is skipped.
+#                      A failed plan opens a "Build failed: plan" issue (plan-failed).
 #   workflow_dispatch  the same as the schedule. Off main, or with dry_run, nothing is
 #                      published and no issue is opened: the package is only uploaded as a
 #                      workflow artifact.
@@ -140,3 +141,25 @@ jobs:
       release_tag: ${{ matrix.release_tag }}
       publish: ${{ needs.plan.outputs.publish == 'true' }}
       arch_image: ${{ needs.plan.outputs.arch_image }}
+
+  # A failed plan (unexpected upstream data, API error) builds no channel, so no channel's
+  # report job runs; open or update the "Build failed: plan" issue here instead.
+  plan-failed:
+    needs: plan
+    if: >-
+      failure() && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' && !inputs.dry_run
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open or update the plan failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash ci/report-failure.sh plan

@@ -32,11 +32,11 @@ done
 chown -R builder:builder /work/pin-stable /work/pin-beta
 diff -u /work/pkg/PKGBUILD /work/pin-stable/PKGBUILD
 runuser -u builder -- bash -c 'cd /work/pin-beta && makepkg --printsrcinfo' >/work/beta.srcinfo
-for want in 'pkgname = bambu-studio-beta' 'provides = bambu-studio' 'conflicts = bambu-studio'; do
+for want in 'pkgbase = bambu-studio' 'pkgname = bambu-studio-beta' 'provides = bambu-studio' 'conflicts = bambu-studio'; do
   grep -qE "^[[:space:]]*$want\$" /work/beta.srcinfo || {
     cat /work/beta.srcinfo
     echo "beta PKGBUILD: missing '$want'" >&2
     exit 1
   }
 done
-echo "ci/pin.sh: stable unchanged, beta is bambu-studio-beta (provides/conflicts bambu-studio)"
+echo "ci/pin.sh: stable unchanged, beta is bambu-studio-beta (pkgbase bambu-studio, provides/conflicts bambu-studio)"

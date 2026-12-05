@@ -4,16 +4,23 @@
 # nothing.
 #
 # Usage: ci/report-failure.sh <channel> <upstream tag> <commit> <failed job> [excerpt.md]
+#        ci/report-failure.sh plan  (the plan job failed: no channel or tag is known)
 # Env: GH_TOKEN (issues: write), GITHUB_REPOSITORY, RUN_URL.
 set -euo pipefail
 
-channel=$1 tag=$2 commit=$3 job=$4 excerpt=${5:-}
-title="Build failed: $channel $tag"
+channel=$1 tag=${2:-} commit=${3:-} job=${4:-plan} excerpt=${5:-}
+if [ "$channel" = plan ]; then
+	title="Build failed: plan"
+	intro="The scheduled run failed in the **plan** job (reading the upstream releases, ci/plan.sh); no channel was built."
+else
+	title="Build failed: $channel $tag"
+	intro="The scheduled **$channel** build of upstream [\`$tag\`](https://github.com/bambulab/BambuStudio/releases/tag/$tag) (commit \`$commit\`) failed in the **$job** job."
+fi
 
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 {
-	echo "The scheduled **$channel** build of upstream [\`$tag\`](https://github.com/bambulab/BambuStudio/releases/tag/$tag) (commit \`$commit\`) failed in the **$job** job."
+	echo "$intro"
 	echo
 	if [ -n "$excerpt" ] && [ -s "$excerpt" ]; then
 		cat "$excerpt"

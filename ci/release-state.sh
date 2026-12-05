@@ -5,7 +5,8 @@
 # Usage: ci/release-state.sh <release tag> <package file name>
 # Prints "none" (tag absent: build and publish) or "published" (the release exists and holds
 # the package: nothing to do). Fails when the tag exists without that package, e.g. an
-# upstream pre-release that was promoted to stable: both channels would need the same tag.
+# upstream pre-release that was promoted to stable: both channels would need the same tag,
+# and when a draft release for the tag is left over from a failed upload.
 #
 # Env: GH_TOKEN, GITHUB_REPOSITORY.
 set -euo pipefail
@@ -20,6 +21,15 @@ trap 'rm -f "$err"' EXIT
 
 if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>"$err"; then
 	if grep -q 'HTTP 404' "$err"; then
+		# gh release create uploads to a draft first; an upload that failed halfway leaves a
+		# draft without a tag. Publishing again would put a second release next to it.
+		# (Drafts are only listed for a token with contents: write, i.e. in the release job.)
+		drafts=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+			--jq "[.[] | select(.draft and .tag_name == \"$tag\")] | length")
+		if [ "$drafts" -gt 0 ]; then
+			echo "::error::a draft release for $tag exists (a failed upload?); delete it, then rerun" >&2
+			exit 1
+		fi
 		echo none
 		exit 0
 	fi

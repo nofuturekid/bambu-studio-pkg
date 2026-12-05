@@ -40,8 +40,9 @@ jobs=$(( (avail - 4) / 2 ))
 echo "available memory ${avail} GiB, $(nproc) CPUs: $jobs parallel jobs"
 
 # CCACHE_SLOPPINESS: libslic3r(_gui) use precompiled headers (SLIC3R_PCH, -include *.gch);
-# without pch_defines,time_macros ccache refuses those compiles. BUILDDIR is fixed, so
-# $srcdir (part of the -fmacro-prefix-map flags) is the same in every run and the cache hits.
+# without pch_defines,time_macros ccache refuses those compiles. BUILDDIR is fixed and both
+# channels have pkgbase=bambu-studio (ci/pin.sh), so $srcdir ($BUILDDIR/$pkgbase/src, part of
+# the -fmacro-prefix-map flags and the -I paths) is the same in every run and the cache hits.
 # shellcheck disable=SC2016 # $? and $rc belong to the inner shell
 runuser -u builder -- env HOME=/home/builder \
   MAKEFLAGS="-j$jobs" CMAKE_BUILD_PARALLEL_LEVEL="$jobs" \

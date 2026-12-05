@@ -57,8 +57,10 @@ sha256sums=('SKIP'
 
 pkgver() {
 	cd "$srcdir/BambuStudio"
-	# v02.08.04.57-0-gf977235e -> 2.8.4.57.r0.gf977235e
-	git describe --tags --long --abbrev=8 | sed -E 's/^v0?//; s/\.0([0-9])/.\1/g; s/-([0-9]+)-g/.r\1.g/'
+	# v02.08.04.57-0-gf977235e -> 2.8.4.57.r0.gf977235e (upstream once used V02.00.03.54).
+	# --match "$_tag": a commit can carry a second tag, and describe must count from the
+	# pinned one (it fails here, before the build, if _tag is not an ancestor of _commit).
+	git describe --tags --long --abbrev=8 --match "$_tag" | sed -E 's/^[vV]0?//; s/\.0([0-9])/.\1/g; s/-([0-9]+)-g/.r\1.g/'
 }
 
 prepare() {

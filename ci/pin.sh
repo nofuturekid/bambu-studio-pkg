@@ -6,7 +6,9 @@
 #
 # Usage: ci/pin.sh <stable|beta> <upstream tag> <commit sha> <pkgver>
 #   stable  keeps pkgname=bambu-studio
-#   beta    pkgname=bambu-studio-beta, provides and conflicts bambu-studio (same files)
+#   beta    pkgname=bambu-studio-beta, provides and conflicts bambu-studio (same files);
+#           pkgbase=bambu-studio keeps makepkg's $srcdir ($BUILDDIR/$pkgbase/src) the same
+#           as stable, so both channels share ccache hits
 set -euo pipefail
 
 die() {
@@ -19,7 +21,7 @@ channel=$1 tag=$2 commit=$3 pkgver=$4
 
 # The values come from the upstream API and end up in sed expressions and the PKGBUILD:
 # only accept the exact shapes.
-[[ $tag =~ ^v[0-9]+(\.[0-9]+){3}$ ]] || die "unexpected tag '$tag'"
+[[ $tag =~ ^[vV][0-9]+(\.[0-9]+){3}$ ]] || die "unexpected tag '$tag'"
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "unexpected commit '$commit'"
 [[ $pkgver =~ ^[0-9]+(\.[0-9]+){3}\.r[0-9]+\.g[0-9a-f]{8,}$ ]] || die "unexpected pkgver '$pkgver'"
 
@@ -40,8 +42,8 @@ stable)
 	;;
 beta)
 	grep -qx 'pkgname=bambu-studio' PKGBUILD || die "expected pkgname=bambu-studio"
-	grep -q '^\(provides\|conflicts\)=' PKGBUILD && die "the PKGBUILD already sets provides/conflicts"
-	sed -i "s/^pkgname=bambu-studio\$/pkgname=bambu-studio-beta\nprovides=('bambu-studio')\nconflicts=('bambu-studio')/" PKGBUILD
+	grep -q '^\(pkgbase\|provides\|conflicts\)=' PKGBUILD && die "the PKGBUILD already sets pkgbase/provides/conflicts"
+	sed -i "s/^pkgname=bambu-studio\$/pkgbase=bambu-studio\npkgname=bambu-studio-beta\nprovides=('bambu-studio')\nconflicts=('bambu-studio')/" PKGBUILD
 	grep -qx 'pkgname=bambu-studio-beta' PKGBUILD || die "could not set pkgname"
 	;;
 *) die "unknown channel '$channel'" ;;

@@ -29,18 +29,24 @@ pkgrel=$(sed -n 's/^pkgrel=//p' PKGBUILD)
 # matter.
 releases=$(gh api "repos/$upstream/releases?per_page=100")
 stable=$(gh api "repos/$upstream/releases/latest" --jq .tag_name)
-beta=$(jq -r '[.[] | select(.prerelease and (.draft | not)) | .tag_name] | .[]' <<<"$releases" |
-	sort -V | tail -n 1)
+# Upstream tags look like v02.09.02.62, once V02.00.03.54. A pre-release with any other
+# name is skipped with a warning, so it cannot stop the stable build.
+tag_re='^[vV][0-9]+(\.[0-9]+){3}$'
+jq -r --arg re "$tag_re" '.[] | select(.prerelease and (.draft | not)) | .tag_name |
+	select(test($re) | not) | "::warning::skipping upstream pre-release \(.) (unexpected tag name)"' <<<"$releases" >&2
+# Sorted without the v/V, so the case of the prefix does not decide the order.
+beta=$(jq -r --arg re "$tag_re" '.[] | select(.prerelease and (.draft | not)) | .tag_name |
+	select(test($re))' <<<"$releases" | sed -E 's/^[vV](.*)$/\1 &/' | sort -V -k1,1 | tail -n 1 | cut -d' ' -f2)
 
 entry() { # <channel> <pkgname> <tag>
 	local channel=$1 pkgname=$2 tag=$3 commit ver pkgver
-	[[ $tag =~ ^v[0-9]+(\.[0-9]+){3}$ ]] || die "$channel: unexpected upstream tag '$tag'"
+	[[ $tag =~ ^[vV][0-9]+(\.[0-9]+){3}$ ]] || die "$channel: unexpected upstream tag '$tag'"
 	# commits/<ref> peels annotated tags to the commit.
 	commit=$(gh api "repos/$upstream/commits/$tag" --jq .sha)
 	[[ $commit =~ ^[0-9a-f]{40}$ ]] || die "$channel: could not resolve $tag to a commit"
 	# The same transformation as pkgver() in the PKGBUILD (git describe on the tagged commit:
 	# zero commits since the tag). The build checks the package file name against it.
-	ver=$(sed -E 's/^v0?//; s/\.0([0-9])/.\1/g' <<<"$tag")
+	ver=$(sed -E 's/^[vV]0?//; s/\.0([0-9])/.\1/g' <<<"$tag")
 	pkgver="$ver.r0.g${commit:0:8}"
 	echo "$channel: $tag -> $commit -> $pkgname $pkgver-$pkgrel" >&2
 	echo "| $channel | \`$tag\` | \`$commit\` | $pkgname | v$pkgver-$pkgrel |" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -57,8 +63,9 @@ entry() { # <channel> <pkgname> <tag>
 } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 entries=("$(entry stable bambu-studio "$stable")")
-if [ -n "$beta" ] && [ "$beta" != "$stable" ] &&
-	[ "$(printf '%s\n%s\n' "$stable" "$beta" | sort -V | tail -n 1)" = "$beta" ]; then
+# Compared without the v/V (entry above has checked that stable starts with one).
+if [ -n "$beta" ] && [ "${beta:1}" != "${stable:1}" ] &&
+	[ "$(printf '%s\n%s\n' "${stable:1}" "${beta:1}" | sort -V | tail -n 1)" = "${beta:1}" ]; then
 	entries+=("$(entry beta bambu-studio-beta "$beta")")
 else
 	echo "beta: newest pre-release ${beta:-(none)} is not above stable $stable, no beta build" >&2

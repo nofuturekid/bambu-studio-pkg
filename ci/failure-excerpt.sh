@@ -22,16 +22,21 @@ case $marker in
 *'Finished making'*) stage='after makepkg (package check)' ;;
 *) stage='container setup (pacman, dependencies)' ;;
 esac
+block() { # <text>: a fenced code block that no line of the text can close early
+	local n fence
+	n=$(sed -nE 's/^ {0,3}(~+).*/\1/p' <<<"$1" | awk '{ if (length > m) m = length } END { print m + 0 }')
+	[ "$n" -ge 6 ] || n=5
+	printf -v fence '%*s' $((n + 1)) ''
+	fence=${fence// /\~}
+	printf '%s\n%s\n%s\n' "$fence" "$1" "$fence"
+}
+
 echo "Stage: $stage"
 echo
 echo "Error lines (last 30):"
 echo
-echo '~~~~~~'
-grep -E 'error|Error|ERROR|FAILED|Hunk #[0-9]+ FAILED|hunks? FAILED|==> ERROR' "$log" | tail -n 30 | cut -c1-300 || true
-echo '~~~~~~'
+block "$(grep -E 'error|Error|ERROR|FAILED|Hunk #[0-9]+ FAILED|hunks? FAILED|==> ERROR' "$log" | tail -n 30 | cut -c1-300 || true)"
 echo
 echo "Last 60 log lines:"
 echo
-echo '~~~~~~'
-tail -n 60 "$log" | cut -c1-300
-echo '~~~~~~'
+block "$(tail -n 60 "$log" | cut -c1-300)"

@@ -7,8 +7,8 @@ patches came about. The README has the short version.
 ## Deviations from the AUR package, and why
 
 - **Git source pinned to a commit** instead of a GitHub tarball. `pkgver()` derives the
-  version from `git describe` (`2.8.4.57.r0.gf977235e`), so it needs no hand-maintenance and
-  also works when pinning an untagged commit for an unreleased fix (done once for
+  version from `git describe` counted from `_tag` (`2.8.4.57.r0.gf977235e`), so it needs no
+  hand-maintenance and also works when pinning an untagged commit for an unreleased fix (done once for
   2.8.2.61.r13, the splash-screen fix of upstream PR #11533, included since 2.8.3). No
   tarball checksum churn. CI pins the commit the upstream tag resolves to at build time.
 - **`options=(!lto !debug strip)`**: `debug` (a `bambu-studio-debug` split package with the
@@ -47,11 +47,11 @@ patches came about. The README has the short version.
 - **`-fmacro-prefix-map`** in `build()` plus a patchelf RPATH cleanup in `package()` clean
   up the "Package contains reference to $srcdir" warning as far as it can be cleaned:
   assert/`__FILE__` strings and the bundled ffmpeg RPATHs are fixed (RUNPATH is `$ORIGIN`).
-The warning itself still fires: what remains is build metadata embedded by design,
-ffmpeg's baked configure line (`avutil_configuration()`) and OpenCV's build info table,
-which records the compile flags including the prefix-map flag itself. Harmless; scrubbing
-string constants in the binaries would misreport the build. Deliberately not
-`-ffile-prefix-map`: makepkg's debug option maps the DWARF paths to `/usr/src/debug`, and
+  The warning itself still fires: what remains is build metadata embedded by design,
+  ffmpeg's baked configure line (`avutil_configuration()`) and OpenCV's build info table,
+  which records the compile flags including the prefix-map flag itself. Harmless; scrubbing
+  string constants in the binaries would misreport the build. Deliberately not
+  `-ffile-prefix-map`: makepkg's debug option maps the DWARF paths to `/usr/src/debug`, and
   that must survive for gdb.
 - **`-DBBL_INTERNAL_TESTING=0`**: upstream defaults it to 1, which appends "Internal" to
   `SLIC3R_APP_KEY` and moves all data to `~/.config/BambuStudioInternal`; the first launch
@@ -64,8 +64,10 @@ string constants in the binaries would misreport the build. Deliberately not
   `-j15` ran a 26 GiB machine out of memory; a 12-thread machine peaked at 20.6 GiB with
   `-j10`. `ci/build-in-container.sh` therefore computes the jobs as (available GiB - 4 GiB
   reserve) / 2, capped at the CPU count.
-- ccache only helps when sources and flags are identical, so the build directory (and with
-  it `$srcdir`, part of the `-fmacro-prefix-map` flags) is constant inside the container.
+- ccache only helps when sources and flags are identical, so `$srcdir`
+  (`$BUILDDIR/$pkgbase/src`, part of the `-fmacro-prefix-map` flags and the `-I` paths) is
+  constant inside the container: `BUILDDIR` is fixed, and the beta rewrite keeps
+  `pkgbase=bambu-studio`, so stable and beta share cache hits.
   The precompiled headers need `CCACHE_SLOPPINESS=pch_defines,time_macros`, or ccache
   refuses those compiles. With a warm cache a same-version rebuild is several times faster
   than a cold one.

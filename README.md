@@ -104,8 +104,9 @@ plugin closes file descriptor 8. Starting it with fd 8 taken avoids it:
   file name is exactly the planned one, and `release` publishes it.
 - **Failures** (a patch does not apply, the build fails, the release tag is taken) open an
   issue titled `Build failed: <channel> <upstream tag>` with the failing stage, a log excerpt
-  and the run link; a repeat failure comments on the open issue. Nothing is closed or fixed
-  automatically, and the next scheduled run tries again.
+  and the run link; a repeat failure comments on the open issue. A failed `plan` opens
+  `Build failed: plan`; a pre-release with an unexpected tag name is skipped with a warning
+  instead. Nothing is closed or fixed automatically, and the next scheduled run tries again.
 - **Pull requests** run `verify` (namcap, fetch the commit pinned in the PKGBUILD, apply the
   patches, run `pkgver()`, check the stable and beta rewrites of `ci/pin.sh`; no compile)
   and `required`, the check the `main` ruleset requires.
