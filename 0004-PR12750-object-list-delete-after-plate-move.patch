@@ -1,0 +1,54 @@
+Upstream PR https://github.com/bambulab/BambuStudio/pull/12750 (open, not in v02.09.01.70); diff as of 2026-11-06.
+
+diff --git a/src/slic3r/GUI/ObjectDataViewModel.cpp b/src/slic3r/GUI/ObjectDataViewModel.cpp
+index e164048bd16..22012d7b71c 100644
+--- a/src/slic3r/GUI/ObjectDataViewModel.cpp
++++ b/src/slic3r/GUI/ObjectDataViewModel.cpp
+@@ -1895,7 +1895,7 @@ void ObjectDataViewModel::OnPlateChange(const int plate_idx, wxDataViewItem item
+     ReparentObject(parent_plate, node);
+ }
+ 
+-void ObjectDataViewModel::AddAllChildren(const wxDataViewItem& parent)
++void ObjectDataViewModel::AddAllChildren(const wxDataViewItem& parent, bool expand/* = true*/)
+ {
+     ObjectDataViewModelNode* node = static_cast<ObjectDataViewModelNode*>(parent.GetID());
+     if (!node || node->GetChildCount() == 0)
+@@ -1910,9 +1910,10 @@ void ObjectDataViewModel::AddAllChildren(const wxDataViewItem& parent)
+     }
+ 
+     for (const auto& item : array)
+-        AddAllChildren(item);
++        AddAllChildren(item, expand);
+ 
+-    m_ctrl->Expand(parent);
++    if (expand)
++        m_ctrl->Expand(parent);
+ };
+ 
+ void ObjectDataViewModel::ReparentObject(ObjectDataViewModelNode* plate, ObjectDataViewModelNode* object)
+@@ -1932,6 +1933,12 @@ void ObjectDataViewModel::ReparentObject(ObjectDataViewModelNode* plate, ObjectD
+     object->m_parent = plate;
+     plate->Append(object);
+     ItemAdded(wxDataViewItem(plate), wxDataViewItem(object));
++
++    // On GTK, ItemDeleted() above dropped the object's whole subtree from the control,
++    // and ItemAdded() only re-adds the object row. Re-add its children too, otherwise
++    // later notifications about them (e.g. deleting a height range) can't find their
++    // parent and crash in wxDataViewCtrlInternal::GetIndexOf().
++    AddAllChildren(wxDataViewItem(object), false);
+ }
+ 
+ wxDataViewItem ObjectDataViewModel::ReorganizeChildren( const int current_volume_id,
+diff --git a/src/slic3r/GUI/ObjectDataViewModel.hpp b/src/slic3r/GUI/ObjectDataViewModel.hpp
+index cabac250065..092bdaf8ddf 100644
+--- a/src/slic3r/GUI/ObjectDataViewModel.hpp
++++ b/src/slic3r/GUI/ObjectDataViewModel.hpp
+@@ -556,7 +556,7 @@ class ObjectDataViewModel :public wxDataViewModel
+ private:
+     wxDataViewItem  AddRoot(const wxDataViewItem& parent_item, const ItemType root_type);
+     wxDataViewItem  AddInstanceRoot(const wxDataViewItem& parent_item);
+-    void            AddAllChildren(const wxDataViewItem& parent);
++    void            AddAllChildren(const wxDataViewItem& parent, bool expand = true);
+ 
+     wxBitmap&       GetWarningBitmap(const std::string& warning_icon_name);
+     void            ReparentObject(ObjectDataViewModelNode* plate, ObjectDataViewModelNode* object);

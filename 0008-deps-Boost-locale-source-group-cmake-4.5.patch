@@ -1,0 +1,52 @@
+Fixes the deps build with CMake 4.5: libs/locale/CMakeLists.txt of Boost 1.84 calls
+source_group(TREE .../include/boost/locale ...) with include/boost/locale.hpp in the file list,
+which CMake 4.5 rejects ("is not a prefix of file"). Not fixed in v02.09.02.62 or upstream master.
+Applied to the Boost sources from deps/Boost/Boost.cmake, with git apply --directory because
+git apply inside a work tree skips patches otherwise (see Assimp.cmake).
+
+diff --git a/deps/Boost/0002-boost-locale-source-group-cmake-4.5.patch b/deps/Boost/0002-boost-locale-source-group-cmake-4.5.patch
+new file mode 100644
+index 0000000..618fb0c
+--- /dev/null
++++ b/deps/Boost/0002-boost-locale-source-group-cmake-4.5.patch
+@@ -0,0 +1,13 @@
++diff --git a/libs/locale/CMakeLists.txt b/libs/locale/CMakeLists.txt
++index eae5fcf..a514356 100644
++--- a/libs/locale/CMakeLists.txt
+++++ b/libs/locale/CMakeLists.txt
++@@ -228,7 +228,7 @@ list(FILTER sources_src INCLUDE REGEX "^src/")
++ set(sources_inc ${sources})
++ list(FILTER sources_inc EXCLUDE REGEX "^src/")
++ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src/boost/locale" PREFIX "sources" FILES ${sources_src})
++-source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/include/boost/locale" PREFIX "headers" FILES ${sources_inc})
+++source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/include/boost" PREFIX "headers" FILES ${sources_inc})
++ source_group("headers" FILES "include/boost/locale.hpp")
++ 
++ message(STATUS "Boost.Locale: "
+diff --git a/deps/Boost/Boost.cmake b/deps/Boost/Boost.cmake
+index 0f870d5..cc72504 100644
+--- a/deps/Boost/Boost.cmake
++++ b/deps/Boost/Boost.cmake
+@@ -48,11 +48,22 @@ if (MSVC)
+     endif ()
+ endif ()
+ 
++# The patch is applied with `git apply`. Run inside a work tree (the build tree of
++# a git checkout is one) it resolves the patch paths against the repository root and
++# silently skips anything outside the current prefix (see Assimp.cmake).
++# deps/CMakeLists.txt defines BINARY_DIR_REL only when it detected a work tree, so tell
++# git where the extracted sources live in that case.
++if (BINARY_DIR_REL)
++    set(BOOST_DIRECTORY_FLAG --directory ${BINARY_DIR_REL}/dep_Boost-prefix/src/dep_Boost)
++endif ()
++
+ bambustudio_add_cmake_project(Boost
+     URL "https://github.com/boostorg/boost/releases/download/boost-1.84.0/boost-1.84.0.tar.gz"
+     URL_HASH SHA256=4d27e9efed0f6f152dc28db6430b9d3dfb40c0345da7342eaa5a987dde57bd95
+     LIST_SEPARATOR |
+     PATCH_COMMAND git apply --verbose --ignore-space-change --whitespace=fix ${CMAKE_CURRENT_LIST_DIR}/0001-FIX-OBS-cannot-start-streaming-on-MAC.patch
++    # CMake 4.5 rejects the source_group(TREE) of libs/locale (locale.hpp is not below include/boost/locale)
++    COMMAND git apply ${BOOST_DIRECTORY_FLAG} --verbose --ignore-space-change --whitespace=fix ${CMAKE_CURRENT_LIST_DIR}/0002-boost-locale-source-group-cmake-4.5.patch
+     CMAKE_ARGS
+         -DBOOST_EXCLUDE_LIBRARIES:STRING=contract|fiber|numpy|wave|test${_boost_ec_extra_excludes}
+         -DBOOST_LOCALE_ENABLE_ICU:BOOL=OFF # do not link to libicu, breaks compatibility between distros

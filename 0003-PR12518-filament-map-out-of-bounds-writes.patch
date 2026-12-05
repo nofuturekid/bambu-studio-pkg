@@ -1,0 +1,65 @@
+Upstream PR https://github.com/bambulab/BambuStudio/pull/12518 (open, not in v02.09.02.62), ported to v02.09.02.62.
+The FilamentGroupUtils.cpp hunk of the PR is dropped: 2.9.2 itself now throws a RuntimeError in
+update_used_filament_values() where 2.9.1 wrote out of bounds. See BUILD-NOTES.md.
+
+diff --git a/src/libslic3r/GCode/ToolOrdering.cpp b/src/libslic3r/GCode/ToolOrdering.cpp
+index 5068af5..93ca98d 100644
+--- a/src/libslic3r/GCode/ToolOrdering.cpp
++++ b/src/libslic3r/GCode/ToolOrdering.cpp
+@@ -1504,7 +1504,9 @@ void ToolOrdering::calc_most_used_extruder(const PrintConfig &config)
+ 
+         //record
+         for (int extruder_id : layer_extruder_count) {
+-            extruder_count[extruder_id]++;
++            // -1 means the filament has no nozzle in the group result
++            if (extruder_id >= 0 && extruder_id < (int)extruder_count.size())
++                extruder_count[extruder_id]++;
+         }
+     }
+ 
+@@ -1649,14 +1651,19 @@ std::vector<MultiNozzleUtils::NozzleGroupInfo> build_nozzle_groups(
+                                        print_config.extruder_max_nozzle_count.values[idx]);
+         }
+         else {
++            // extruder_nozzle_stats comes from the project and can disagree with the printer model
++            // (e.g. "Standard#2" on an H2D). Never offer more nozzles than the extruder can hold,
++            // otherwise grouping can assign filaments to nozzles that don't exist.
++            int max_count = idx < print_config.extruder_max_nozzle_count.values.size() ? print_config.extruder_max_nozzle_count.values[idx] : 0;
++            auto clamp_count = [max_count](int count) { return max_count > 0 ? std::min(count, max_count) : count; };
+             NozzleVolumeType type = NozzleVolumeType(nozzle_volume_types[idx]);
+             if (type == nvtHybrid) {
+                 for (auto [volume_type, count] : extruder_nozzle_counts[idx]) {
+-                    nozzle_groups.emplace_back(format_diameter_to_str(print_config.nozzle_diameter.values[idx]), volume_type, idx, count);
++                    nozzle_groups.emplace_back(format_diameter_to_str(print_config.nozzle_diameter.values[idx]), volume_type, idx, clamp_count(count));
+                 }
+             }
+             else
+-                nozzle_groups.emplace_back(format_diameter_to_str(print_config.nozzle_diameter.values[idx]), type, idx, extruder_nozzle_counts[idx][type]);
++                nozzle_groups.emplace_back(format_diameter_to_str(print_config.nozzle_diameter.values[idx]), type, idx, clamp_count(extruder_nozzle_counts[idx][type]));
+         }
+     }
+     return nozzle_groups;
+diff --git a/src/libslic3r/PresetBundle.cpp b/src/libslic3r/PresetBundle.cpp
+index ace1c46..291528c 100644
+--- a/src/libslic3r/PresetBundle.cpp
++++ b/src/libslic3r/PresetBundle.cpp
+@@ -5133,10 +5133,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
+     ConfigOptionInts* filament_volume_map_opt = out.option<ConfigOptionInts>("filament_volume_map");
+     if (filament_maps_new.has_value())
+         filament_maps = *filament_maps_new;
+-    if (filament_volume_maps_new.has_value()) {
++    if (filament_volume_maps_new.has_value())
+         filament_volume_maps = *filament_volume_maps_new;
+-        out.option<ConfigOptionInts>("filament_volume_map", true)->values = filament_volume_maps;
+-    }
+     else if (filament_volume_map_opt && filament_volume_map_opt->values.size() == num_filaments)
+         filament_volume_maps = filament_volume_map_opt->values;
+     //in some middle state, they may be different
+@@ -5392,6 +5390,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
+     out.option<ConfigOptionString >("printer_settings_id",  true)->value  = this->printers.get_selected_preset_name();
+     out.option<ConfigOptionStrings>("filament_ids", true)->values = filament_ids;
+     out.option<ConfigOptionInts>("filament_map", true)->values = filament_maps;
++    out.option<ConfigOptionInts>("filament_volume_map", true)->values = filament_volume_maps;
+     // Serialize the collected "compatible_printers_condition" and "inherits" fields.
+     // There will be 1 + num_exturders fields for "inherits" and 2 + num_extruders for "compatible_printers_condition" stored.
+     // The vector will not be stored if all fields are empty strings.

@@ -1,0 +1,107 @@
+Upstream PR https://github.com/bambulab/BambuStudio/pull/12303 (open, not in v02.09.01.70); diff as of 2026-11-06.
+
+diff --git a/src/slic3r/GUI/GLCanvas3D.cpp b/src/slic3r/GUI/GLCanvas3D.cpp
+index 86bc7278c11..06cddb5e42b 100644
+--- a/src/slic3r/GUI/GLCanvas3D.cpp
++++ b/src/slic3r/GUI/GLCanvas3D.cpp
+@@ -8174,7 +8174,7 @@ void GLCanvas3D::_update_select_plate_toolbar_stats_item(bool force_selected) {
+     else
+         m_sel_plate_toolbar.show_stats_item = false;
+ 
+-    if (force_selected && m_sel_plate_toolbar.show_stats_item)
++    if (force_selected && m_sel_plate_toolbar.show_stats_item && m_sel_plate_toolbar.m_all_plates_stats_item)
+         m_sel_plate_toolbar.m_all_plates_stats_item->selected = true;
+ }
+ 
+@@ -13712,6 +13712,9 @@ void GLCanvas3D::update_all_objects_unprintable_warning()
+ 
+ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
+ {
++    // Skip on shutdown: Plater's pImpl is already freed, so get_notification_manager() would use-after-free.
++    if (wxGetApp().is_closing())
++        return;
+     using NotificationLevel = NotificationManager::NotificationLevel;
+     enum ErrorType{
+         PLATER_WARNING,
+diff --git a/src/slic3r/GUI/Gizmos/GLGizmoMeasure.cpp b/src/slic3r/GUI/Gizmos/GLGizmoMeasure.cpp
+index 08cc221e8db..75de5718bba 100644
+--- a/src/slic3r/GUI/Gizmos/GLGizmoMeasure.cpp
++++ b/src/slic3r/GUI/Gizmos/GLGizmoMeasure.cpp
+@@ -92,9 +92,14 @@ Vec3d GLGizmoMeasure::get_feature_offset(const Measure::SurfaceFeature &feature)
+     }
+     case Measure::SurfaceFeatureType::Edge:
+     {
+-        std::optional<Vec3d> p = feature.get_extra_point();
+-        assert(p.has_value());
+-        ret = *p;
++        // Only polygon edges store an extra point (the polygon centre); plain edges have none.
++        const std::optional<Vec3d> extra = feature.get_extra_point();
++        if (extra.has_value())
++            ret = *extra;
++        else {
++            const auto [pt1, pt2] = feature.get_edge();
++            ret = 0.5 * (pt1 + pt2);
++        }
+         break;
+     }
+     case Measure::SurfaceFeatureType::Point:
+@@ -1414,7 +1419,7 @@ void GLGizmoMeasure::on_render()
+ 
+         if (requires_raycaster_update) {
+             if (m_gripper_id_raycast_map.find(GripperType::SPHERE_2) != m_gripper_id_raycast_map.end()) {
+-                m_gripper_id_raycast_map[GripperType::SPHERE_2]->set_transform(Geometry::translation_transform(get_feature_offset(*m_selected_features.first.feature)) *
++                m_gripper_id_raycast_map[GripperType::SPHERE_2]->set_transform(Geometry::translation_transform(get_feature_offset(*m_selected_features.second.feature)) *
+                                                                                Geometry::scale_transform(inv_zoom));
+             }
+         }
+diff --git a/src/slic3r/GUI/PartPlate.cpp b/src/slic3r/GUI/PartPlate.cpp
+index d9b4b3e41af..ac7b1c8f54d 100644
+--- a/src/slic3r/GUI/PartPlate.cpp
++++ b/src/slic3r/GUI/PartPlate.cpp
+@@ -4234,7 +4234,11 @@ void PartPlate::on_filament_deleted(int filament_count, int filament_id)
+ {
+     if (m_config.has("filament_map")) {
+         std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
+-        filament_maps.erase(filament_maps.begin() + filament_id);
++        // Guard against an out-of-range index: the per-plate filament_map can be out of sync
++        // with the global filament count, and erasing at/past end() triggers an out-of-bounds
++        // memmove. OrcaSlicer saw this crash after profile switches (OrcaSlicer#14055).
++        if (filament_id >= 0 && filament_id < (int) filament_maps.size())
++            filament_maps.erase(filament_maps.begin() + filament_id);
+     }
+ 
+ 	if(m_config.has("filament_nozzle_map")){
+diff --git a/src/slic3r/GUI/wxExtensions.cpp b/src/slic3r/GUI/wxExtensions.cpp
+index e4579043566..ad89bc50d2c 100644
+--- a/src/slic3r/GUI/wxExtensions.cpp
++++ b/src/slic3r/GUI/wxExtensions.cpp
+@@ -463,7 +463,9 @@ wxBitmap create_scaled_bitmap(  const std::string& bmp_name_in,
+         return create_scaled_bitmap2(bmp_name_in, cache, win, px_cnt, grayscale, resize, array_new_color);
+     }
+     unsigned int width = 0;
+-    unsigned int height = (unsigned int) (win->FromDIP(px_cnt) + 0.5f);
++    // win may be nullptr; use the static overload, which falls back to the primary display DPI.
++    // Calling win->FromDIP() on a null win is UB and lets the optimizer drop later null checks.
++    unsigned int height = (unsigned int) (wxWindow::FromDIP(px_cnt, win) + 0.5f);
+ 
+     std::string bmp_name = bmp_name_in;
+     boost::replace_last(bmp_name, ".png", "");
+@@ -477,7 +479,7 @@ wxBitmap create_scaled_bitmap(  const std::string& bmp_name_in,
+     // Try loading an SVG first, then PNG if SVG is not found:
+     wxBitmap *bmp = cache.load_svg(bmp_name, width, height, grayscale, dark_mode, new_color, resize ? em_unit(win) * 0.1f : 0.f);
+     if (bmp == nullptr) {
+-        bmp = cache.load_png(bmp_name, width, height, grayscale, resize ? win->FromDIP(10) * 0.1f : 0.f);
++        bmp = cache.load_png(bmp_name, width, height, grayscale, resize ? wxWindow::FromDIP(10, win) * 0.1f : 0.f);
+     }
+ 
+     if (bmp == nullptr) {
+@@ -500,7 +502,8 @@ wxBitmap create_scaled_bitmap2(const std::string& bmp_name_in, Slic3r::GUI::Bitm
+     const vector<std::string>& array_new_color/* = vector<std::string>()*/) // color witch will used instead of orange
+ {
+     unsigned int width = 0;
+-    unsigned int height = (unsigned int)(win->FromDIP(px_cnt) + 0.5f);
++    // win may be nullptr; see create_scaled_bitmap() above.
++    unsigned int height = (unsigned int)(wxWindow::FromDIP(px_cnt, win) + 0.5f);
+ 
+     std::string bmp_name = bmp_name_in;
+     boost::replace_last(bmp_name, ".png", "");

@@ -1,0 +1,6 @@
+# makepkg artefacts of local builds
+/BambuStudio/
+/src/
+/pkg/
+*.pkg.tar.zst
+*.log

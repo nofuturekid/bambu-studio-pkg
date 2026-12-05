@@ -1,0 +1,221 @@
+# Builds the bambu-studio Arch package on a GitHub-hosted runner and publishes tagged
+# builds as GitHub releases.
+#
+# Triggers:
+#   pull_request       only the cheap "verify" job (lint, fetch the pinned source, apply the
+#                      patches; no compile) and the "required" aggregator, which is the one
+#                      check the main ruleset requires.
+#   workflow_dispatch  full build, the package is uploaded as a workflow artifact. Nothing is
+#                      published.
+#   tag v<pkgver>-<pkgrel>  full build, then a GitHub release for that tag with the package
+#                      and SHA256SUMS. The tag must equal v<pkgver>-<pkgrel> of the built
+#                      package (checked before and after the build).
+# There is deliberately no schedule and no build on push to main: upstream tags are adopted
+# by editing _tag in the PKGBUILD.
+#
+# Resources (public repo runner: 4 vCPU, 16 GB RAM, small free disk, 6 h job limit): the
+# build peaks at ~2 GB per compiler job, so ci/build-in-container.sh derives the job count
+# from free memory (-j4 here). The host frees disk (preinstalled toolchains) and adds swap
+# as a safety net for the large final links. A cold build takes several hours at -j4.
+#
+# ccache: restored and saved with actions/cache. Caches of a tag run are visible only to
+# that tag, so tag runs restore from main (workflow_dispatch runs on main) and do not save.
+# After changing _tag or the patches, a dispatch on main first warms the cache for the tag.
+# The upstream git source (~1 GB) is cloned fresh each run: faster than the cache restore
+# would be worth, and it keeps the 10 GB repository cache quota for ccache.
+name: build
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Arch Linux base-devel, pinned by digest (Renovate updates it, see renovate.json)
+  ARCH_IMAGE: archlinux/archlinux:base-devel@sha256:004aee9ca67a29d92010f81d253fdb5a6e1369328f2a469387b4e19908346798
+
+jobs:
+  verify:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint, fetch the pinned source, apply the patches
+        run: |
+          docker run --rm -v "$PWD:/work/pkg" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            "$ARCH_IMAGE" bash /work/pkg/ci/verify-in-container.sh
+      # makepkg rewrites the pkgver line from pkgver(). The release tag is checked against
+      # that line before the build starts, so it must already be what pkgver() derives.
+      - name: The pkgver line matches pkgver()
+        run: git diff --exit-code PKGBUILD
+
+  # The one check the main ruleset requires.
+  required:
+    if: always() && github.event_name == 'pull_request'
+    needs: [verify]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          VERIFY: ${{ needs.verify.result }}
+        run: |
+          echo "verify=$VERIFY"
+          test "$VERIFY" = success
+
+  build:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fail in seconds, not after hours of compiling; checked again on the built package.
+      - name: The tag matches the PKGBUILD
+        if: github.ref_type == 'tag'
+        run: |
+          ver=$(sed -n 's/^pkgver=//p' PKGBUILD)
+          rel=$(sed -n 's/^pkgrel=//p' PKGBUILD)
+          if [ "$GITHUB_REF_NAME" != "v$ver-$rel" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the PKGBUILD (v$ver-$rel)"
+            exit 1
+          fi
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift /usr/local/julia*
+          docker image prune --all --force >/dev/null
+          df -h /
+
+      - name: Add swap
+        run: |
+          sudo fallocate -l 10G /swap-build
+          sudo chmod 600 /swap-build
+          sudo mkswap /swap-build >/dev/null
+          sudo swapon /swap-build
+          free -h
+          df -h /
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/arch-cache/ccache
+          key: ccache-${{ hashFiles('PKGBUILD', '*.patch') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ hashFiles('PKGBUILD', '*.patch') }}-
+            ccache-
+
+      - name: Build
+        id: build
+        # Below the job limit, so the cache of an unfinished build is still saved.
+        timeout-minutes: 320
+        run: |
+          mkdir -p ~/arch-cache/ccache "$RUNNER_TEMP/out"
+          # Peak memory use (RAM + swap) for the log; the job count is set from free RAM.
+          ( peak=0; while sleep 30; do
+              used=$(free -m | awk '/^Mem:/{m=$3} /^Swap:/{s=$3} END{print m+s}')
+              [ "$used" -gt "$peak" ] && peak=$used && echo "$peak" > "$RUNNER_TEMP/peak-mib"
+            done ) >/dev/null 2>&1 &
+          sampler=$!
+          rc=0
+          docker run --rm --name build \
+            -v "$PWD:/work/pkg" -v "$HOME/arch-cache:/cache" -v "$RUNNER_TEMP/out:/out" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            "$ARCH_IMAGE" bash /work/pkg/ci/build-in-container.sh || rc=$?
+          kill "$sampler"
+          echo "peak memory (RAM + swap): $(cat "$RUNNER_TEMP/peak-mib" 2>/dev/null || echo '?') MiB"
+          free -h
+          df -h /
+          exit $rc
+
+      # A timed-out step leaves the container running; stop it before the cache is saved.
+      - name: Stop the build container
+        if: always()
+        run: docker rm --force build >/dev/null 2>&1 || true
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && github.ref_type != 'tag' && steps.build.outcome != 'skipped'
+        with:
+          path: ~/arch-cache/ccache
+          key: ccache-${{ hashFiles('PKGBUILD', '*.patch') }}-${{ github.run_id }}
+
+      - name: Check the package and write SHA256SUMS
+        run: |
+          shopt -s nullglob
+          cd "$RUNNER_TEMP/out"
+          files=(*.pkg.tar.zst)
+          if [ ${#files[@]} -ne 1 ]; then
+            echo "::error::expected exactly one package, found ${#files[@]}: ${files[*]}"
+            exit 1
+          fi
+          f=${files[0]}
+          # pkgver contains no "-", so the file name splits unambiguously.
+          if ! [[ $f =~ ^bambu-studio-([^-]+)-([0-9]+)-x86_64\.pkg\.tar\.zst$ ]]; then
+            echo "::error::unexpected package file name $f"
+            exit 1
+          fi
+          ver="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+          echo "built $f ($(du -h "$f" | cut -f1))"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$ver" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the built package (v$ver)"
+            exit 1
+          fi
+          sha256sum "$f" > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bambu-studio-x86_64
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bambu-studio-x86_64
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          pkg=$(ls ./*.pkg.tar.zst)
+          pkg=${pkg#./}
+          cat > notes.md <<EOF
+          BambuStudio for Arch Linux (x86_64), built from the pinned upstream tag with the
+          patches listed in the README.
+
+          Install:
+
+              sha256sum -c SHA256SUMS
+              sudo pacman -U $pkg
+
+          Built by $RUN_URL
+          EOF
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md "$pkg" SHA256SUMS
