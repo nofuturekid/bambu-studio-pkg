@@ -12,7 +12,7 @@ if [ ! -s "$log" ]; then
 	exit 0
 fi
 
-marker=$(grep -oE '==> (Retrieving sources|Validating source files|Starting (prepare|pkgver|build|package)\(\)|Finished making)' "$log" | tail -n 1 || true)
+marker=$(grep -oE '==> (Retrieving sources|Validating source files|Starting (prepare|pkgver|build|package)\(\)|Finished making|Smoke test)' "$log" | tail -n 1 || true)
 case $marker in
 *'Retrieving sources'* | *'Validating source'*) stage='fetching or validating the sources' ;;
 *'prepare()'*) stage='prepare(): a patch does not apply' ;;
@@ -20,6 +20,7 @@ case $marker in
 *'build()'*) stage='build(): compile or link' ;;
 *'package()'*) stage='package()' ;;
 *'Finished making'*) stage='after makepkg (package check)' ;;
+*'Smoke test'*) stage='smoke test (namcap, headless slice, GUI start; ci/smoke-in-container.sh)' ;;
 *) stage='container setup (pacman, dependencies)' ;;
 esac
 block() { # <text>: a fenced code block that no line of the text can close early

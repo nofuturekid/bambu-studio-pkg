@@ -5,7 +5,9 @@
 #            nothing else runs until it is closed (e.g. by the fixing pull request).
 #            Is the release tag already published? Then nothing else runs either.
 #   build    pin the PKGBUILD to the upstream commit (ci/pin.sh), build it in an Arch
-#            container, check the package file name, write SHA256SUMS.
+#            container, check the package file name, run the smoke test (namcap, a headless
+#            slice of tests/cube-20mm.stl, the GUI start; ci/smoke-in-container.sh), write
+#            SHA256SUMS.
 #   release  (publish only) create the GitHub release with the package and SHA256SUMS.
 #   report   (publish only) on a failed check, build or release: open an issue for this
 #            channel and upstream tag, or comment on the open one.
@@ -19,6 +21,11 @@
 # (scheduled, dispatched, either channel) can restore what main saved; the newest matching
 # cache wins. The upstream git source (~1 GB) is cloned fresh each run: faster than the
 # cache restore would be worth, and it keeps the 10 GB repository cache quota for ccache.
+#
+# Auto-port gate (gate_ref set, called by auto-port-round.yml): check always says "build",
+# the build takes the patch files and the PKGBUILD from gate_ref and everything else (ci/,
+# tests/, this workflow) from the caller's trusted checkout, saves no cache, and nothing is
+# published or reported. The caller reads the result and the tested commit (output sha).
 name: build-channel
 
 on:
@@ -51,6 +58,20 @@ on:
       arch_image:
         type: string
         required: true
+      artifact_suffix:
+        description: Appended to the artifact names (the auto-port builds more than once per run)
+        type: string
+        default: ""
+      gate_ref:
+        description: >-
+          Auto-port gate: build the patch files and PKGBUILD of this commit, which may
+          differ from the checkout only in those files. Never published.
+        type: string
+        default: ""
+    outputs:
+      sha:
+        description: The commit whose patch files were built (gate_ref, or the checkout)
+        value: ${{ jobs.build.outputs.sha }}
 
 permissions:
   contents: read
@@ -79,7 +100,13 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           UPSTREAM_TAG: ${{ inputs.upstream_tag }}
           PUBLISH: ${{ inputs.publish }}
+          GATE_REF: ${{ inputs.gate_ref }}
         run: |
+          if [ -n "$GATE_REF" ]; then
+            [ "$PUBLISH" != true ] || { echo "::error::a gate build never publishes"; exit 1; }
+            echo "state=none" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # An open failure issue stops the rebuild (and a new comment) every 6 hours; the
           # fix closes it. Only for publishing runs: they are the ones that open issues, and
           # a dry run on a fix branch must still build.
@@ -104,10 +131,47 @@ jobs:
     timeout-minutes: 350
     env:
       ARCH_IMAGE: ${{ inputs.arch_image }}
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Same rule as the gate (ci/auto-port/gate.sh): the commit under test may differ from
+      # the trusted checkout only in the series' patch files and the PKGBUILD.
+      - name: Take the patch files and the PKGBUILD from the commit under test
+        if: inputs.gate_ref != ''
+        env:
+          REF: ${{ inputs.gate_ref }}
+        run: |
+          [[ $REF =~ ^[0-9a-f]{40}$ ]] || { echo "::error::gate_ref is not a commit id"; exit 1; }
+          git fetch -q --depth 2 origin "$REF"
+          mapfile -t series < <(bash ci/port/series.sh .)
+          while read -r path; do
+            if [ "$path" != PKGBUILD ] && ! printf '%s\n' "${series[@]}" | grep -qxF "$path"; then
+              echo "::error::$REF changes $path"
+              exit 1
+            fi
+          done < <(git diff --no-renames --name-only HEAD "$REF")
+          git -c core.symlinks=false checkout "$REF" -- PKGBUILD
+          for p in "${series[@]}"; do
+            rm -f "$p"
+            if git cat-file -e "$REF:$p" 2>/dev/null; then
+              git -c core.symlinks=false checkout "$REF" -- "$p"
+            fi
+          done
+          if [ -n "$(find . -path ./.git -prune -o -type l -print)" ]; then
+            echo "::error::symlink in the checkout"
+            exit 1
+          fi
+          git diff --quiet "$REF" -- . || { echo "::error::the tree differs from $REF"; exit 1; }
+
+      - name: Commit under test
+        id: sha
+        env:
+          REF: ${{ inputs.gate_ref }}
+        run: echo "sha=${REF:-$(git rev-parse HEAD)}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Pin the PKGBUILD to ${{ inputs.upstream_tag }}
         env:
@@ -179,12 +243,14 @@ jobs:
         run: docker rm --force build >/dev/null 2>&1 || true
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome != 'skipped'
+        if: >-
+          always() && github.ref == 'refs/heads/main' && inputs.gate_ref == '' &&
+          steps.build.outcome != 'skipped'
         with:
           path: ~/arch-cache/ccache
           key: ccache-${{ inputs.commit }}-${{ hashFiles('PKGBUILD', '*.patch') }}-${{ github.run_id }}-${{ inputs.channel }}
 
-      - name: Check the package and write SHA256SUMS
+      - name: Check the package
         run: |
           shopt -s nullglob
           cd "$RUNNER_TEMP/out"
@@ -196,12 +262,24 @@ jobs:
             exit 1
           fi
           echo "built $PKGFILE ($(du -h "$PKGFILE" | cut -f1))"
+
+      # In a fresh container, as a user installs it; appended to the build log, so a failure
+      # reaches the failure issue's excerpt.
+      - name: Smoke test (namcap, headless slice, GUI start)
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/work/pkg:ro" -v "$RUNNER_TEMP/out:/out:ro" \
+            "$ARCH_IMAGE" bash /work/pkg/ci/smoke-in-container.sh 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+
+      - name: Write SHA256SUMS
+        run: |
+          cd "$RUNNER_TEMP/out"
           sha256sum "$PKGFILE" > SHA256SUMS
           cat SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.pkgname }}-x86_64
+          name: ${{ inputs.pkgname }}-x86_64${{ inputs.artifact_suffix }}
           path: |
             ${{ runner.temp }}/out/*.pkg.tar.zst
             ${{ runner.temp }}/out/SHA256SUMS
@@ -216,7 +294,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: failure-${{ inputs.channel }}
+          name: failure-${{ inputs.channel }}${{ inputs.artifact_suffix }}
           path: ${{ runner.temp }}/excerpt.md
           retention-days: 30
 
@@ -227,13 +305,14 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.pkgname }}-x86_64
+          name: ${{ inputs.pkgname }}-x86_64${{ inputs.artifact_suffix }}
           path: ${{ runner.temp }}/dist
       - name: Create the release
         env:
@@ -284,6 +363,15 @@ jobs:
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$PKGNAME $PKGVER-$PKGREL" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}" \
             "$dist/$PKGFILE" "$dist/SHA256SUMS"
+          # The failure issue of this channel and tag, if a fix (e.g. an auto-port) closed it:
+          # tell it the release is out, which notifies the people who follow it.
+          issue=$(gh issue list -R "$GITHUB_REPOSITORY" --state closed --limit 50 --json number,title,author |
+            jq -r --arg t "Build failed: $CHANNEL $UPSTREAM_TAG" \
+              '[.[] | select(.title == $t and .author.login == "app/github-actions") | .number] | first // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" -R "$GITHUB_REPOSITORY" \
+              --body "Released: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG (run: $RUN_URL)"
+          fi
 
   report:
     needs: [check, build, release]
@@ -304,7 +392,7 @@ jobs:
         if: needs.build.result == 'failure'
         continue-on-error: true
         with:
-          name: failure-${{ inputs.channel }}
+          name: failure-${{ inputs.channel }}${{ inputs.artifact_suffix }}
           path: ${{ runner.temp }}/failure
       - name: Open or update the failure issue
         env:

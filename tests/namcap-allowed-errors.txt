@@ -1,0 +1,3 @@
+# namcap errors (E:) the package is known to have; any other error fails the smoke test.
+# One message per line, as namcap prints it after 'E: '.
+ELF files outside of a valid path ('opt/').

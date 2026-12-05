@@ -103,8 +103,17 @@ plugin closes file descriptor 8. Starting it with fd 8 taken avoids it:
   upstream releases, picks the stable and, if newer, the beta release, and resolves each tag
   to its commit. Per channel, `check` looks for the release tag; if it exists, the channel
   is done. Otherwise `build` pins its own copy of the PKGBUILD to that commit
-  ([`ci/pin.sh`](ci/pin.sh); nothing is committed), builds it and checks that the package
-  file name is exactly the planned one, and `release` publishes it.
+  ([`ci/pin.sh`](ci/pin.sh); nothing is committed), builds it, checks that the package
+  file name is exactly the planned one and runs the smoke test, and `release` publishes it.
+- **Smoke test** ([`ci/smoke-in-container.sh`](ci/smoke-in-container.sh)), after every
+  build in a fresh container: install the package, `namcap` (no error beyond
+  [`tests/namcap-allowed-errors.txt`](tests/namcap-allowed-errors.txt)), slice
+  [`tests/cube-20mm.stl`](tests/cube-20mm.stl) headless with the `bambu-studio` CLI under
+  `xvfb-run` (X1 Carbon, 0.20 mm Standard, Bambu PLA Basic system profiles; exit 0,
+  `plate_1.gcode` with 100 layers, `result.json` with `return_code` 0, the project 3MF), and
+  start the GUI with the cube, which must still be running after 30 s. The CLI cannot render
+  its plate thumbnail in the container (GLFW finds no display it can use), so the slice is
+  checked, not the picture.
 - **Failures** (a patch does not apply, the build fails, the release tag is taken) open an
   issue titled `Build failed: <channel> <upstream tag>` with the failing stage, a log excerpt
   and the run link. While that issue is open, scheduled and dispatched runs skip that
@@ -114,8 +123,8 @@ plugin closes file descriptor 8. Starting it with fd 8 taken avoids it:
   is built regardless (its issue title differs). Dry runs and runs off `main` are not
   skipped, so a fix branch can be tested. A failed `plan` opens `Build failed: plan`, and
   each later failed `plan` comments on it (no skip: `plan` is cheap); a pre-release with an
-  unexpected tag name is skipped with a warning instead. Nothing is closed or fixed
-  automatically.
+  unexpected tag name is skipped with a warning instead. A failure in `prepare()` or
+  `build()` starts the [auto-port](#auto-port); anything else waits for a human.
 - **Pull requests** run `verify` (namcap, fetch the commit pinned in the PKGBUILD, apply the
   patches, run `pkgver()`, check the stable and beta rewrites of `ci/pin.sh`; no compile)
   and `required`, the check the `main` ruleset requires.
@@ -129,6 +138,72 @@ runner the job count comes from free memory (about 2 GB per compiler job, so `-j
 extra swap as a safety net for the final links; a cold build takes about 2 h 40 min. ccache
 is kept between runs with `actions/cache`: runs on `main` save it, every run restores the
 newest one.
+
+### Auto-port
+
+When a channel build fails because upstream broke the patches,
+[`auto-port.yml`](.github/workflows/auto-port.yml) repairs it without a human:
+
+1. **Detect** (after every `build` run on `main`; [`ci/auto-port/detect.sh`](ci/auto-port/detect.sh)):
+   an open `Build failed: <channel> <tag>` issue opened by the workflow, failed in
+   `prepare()` (a patch does not apply) or `build()` (compile or link), for the tag
+   `ci/plan.sh` plans now, and not labelled `auto-port`. The label is set when the port
+   starts: **one attempt per upstream tag**. When stable and beta fail on the same tag, one
+   port serves both issues.
+2. **Port** (Claude Code, [claude-code-action](https://github.com/anthropics/claude-code-action)
+   pinned by SHA, Opus): applies the series in `prepare()` order onto the tag with
+   `git am --3way` ([`ci/port/rebase-series.sh`](ci/port/rebase-series.sh)), resolves
+   conflicts, fixes compile errors the patches cause (it gets the failure excerpt), drops a
+   patch only when upstream contains it, and writes the series back
+   ([`ci/port/export-series.sh`](ci/port/export-series.sh): an unchanged patch file stays byte
+   for byte). It has a read-only token and only the `CLAUDE_CODE_OAUTH_TOKEN` secret, no
+   shell, no web tools, edits only in the upstream clone, and reaches git only through the
+   checked operations of [`ci/port/port_mcp.py`](ci/port/port_mcp.py), run from a read-only
+   copy of the base commit. Nothing is built where the token is.
+3. **Publish** (no Claude): takes only the series' patch files, derives the PKGBUILD
+   ([`ci/auto-port/pkgbuild.py`](ci/auto-port/pkgbuild.py): pin moved to the tag, dropped
+   patches out of `source=()`, `sha256sums=()` and `prepare()`, checksums; `pkgrel`
+   unchanged) and commits to `port/<tag>` through the API, so GitHub signs the commit.
+4. **Gate build**: [`build-channel.yml`](.github/workflows/build-channel.yml) on exactly that
+   commit (full `makepkg` in the container with ccache, `namcap`, the smoke test), with
+   `ci/`, `tests/` and the workflow from the base commit. Its result becomes the check run
+   `required` on the head.
+5. **Independent review**: a second Claude run with a fresh context, read-only, no shell:
+   each patch still does what it is for, every drop is backed by an upstream commit, nothing
+   beyond the port. It answers `MERGE` or `REJECT`.
+6. **Gate** (no Claude, from the base commit; [`ci/auto-port/gate.sh`](ci/auto-port/gate.sh)):
+   gate build succeeded on the head, review said `MERGE`, only the series' patch files
+   (changed or dropped) and the PKGBUILD differ, the PKGBUILD is byte for byte the derived
+   one, the head is GitHub-verified on top of the base, and `main` has not moved.
+7. **One fix round**: if anything after the port fails, the porter gets the gate build
+   excerpt, the gate reasons and the review once, and steps 3-6 run again. No further retry.
+8. **Land**: pull request `Port patches onto upstream <tag>` (`Fixes #<issue>`),
+   squash-merged by the workflow on exactly the gated head (a commit GitHub signs; linear;
+   the required check is set; no approvals required), then `build.yml` is dispatched and
+   builds both channels as usual (stable: release, beta: pre-release).
+9. **Report**: the outcome (landed with the PR and build run, or gave up with the failing
+   step) is commented on the failure issue; the release job comments the release link
+   there too.
+
+Limits: only patch files change. A break that needs a PKGBUILD change (a new dependency,
+a CMake flag) or that no patch causes is left to a human, as is a failure of the smoke
+test or the release. A dropped patch leaves stale mentions in comments of the PKGBUILD and
+in this README; tidy them by hand. The gate build runs upstream code, so a hostile upstream
+release could fake its own result; the independent review is what judges the patches.
+Text the Claude jobs write (pull request body, findings) is public.
+
+Landing needs two repository settings: **Settings → Actions → General → Allow GitHub
+Actions to create and approve pull requests**, and **squash merging** allowed (repository
+setting and the `main: pull request` ruleset's allowed merge methods). GitHub's rebase merge
+rewrites the commits without a signature, which the `main (no bypass)` ruleset rejects.
+
+**Testing:** Run workflow (`auto-port`) with a channel, an upstream tag and `dry_run`
+(always a dry run off `main`): everything up to the gate runs, nothing lands, no issue is
+touched, and `port/<tag>` is deleted again.
+
+**Stopping it:** disable the `auto-port` workflow (Actions → auto-port → Disable workflow).
+To stop one tag, label its failure issue `auto-port`; to port a tag again, delete the
+`port/<tag>` branch and remove the label.
 
 ### Maintaining the package
 

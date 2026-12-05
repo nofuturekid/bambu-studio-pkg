@@ -14,6 +14,9 @@
 # check job, after the channel's concurrency group lets it run.
 #
 # Env: GH_TOKEN (read access to public repositories is enough), GITHUB_OUTPUT.
+#
+# ci/plan.sh --entry <stable|beta> <upstream tag> prints the one matrix entry for that tag
+# instead (the auto-port builds the tag it ports, which need not be the current one).
 set -euo pipefail
 
 upstream=bambulab/BambuStudio
@@ -56,6 +59,15 @@ entry() { # <channel> <pkgname> <tag> <pkgrel>
 		'{channel: $channel, pkgname: $pkgname, upstream_tag: $tag, commit: $commit,
       pkgver: $pkgver, pkgrel: $pkgrel, release_tag: "v\($pkgver)-\($pkgrel)"}'
 }
+
+if [ "${1:-}" = --entry ]; then
+	case ${2:-} in
+	stable) entry stable bambu-studio "$3" "$pkgrel" ;;
+	beta) entry beta bambu-studio-beta "$3" "$pkgrel.1" ;;
+	*) die "usage: plan.sh --entry <stable|beta> <upstream tag>" ;;
+	esac
+	exit 0
+fi
 
 [ -n "$stable" ] || die "no upstream stable release found"
 {

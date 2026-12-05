@@ -1,0 +1,345 @@
+# Repairs the build when upstream breaks the patches: after a channel build fails in
+# prepare() (a patch does not apply) or build() (compile or link), Claude Code ports the
+# patch series to that upstream release, hard gates and a second, independent Claude review
+# check the result, and if all hold the port lands on main and both channels are built and
+# released as usual. No human gate. The README ("Auto-port") describes it; to stop it,
+# disable this workflow.
+#
+#   detect   ci/auto-port/detect.sh: which channel and upstream tag (one tag per run; stable
+#            and beta failing on the same tag share one port), the failure context.
+#   claim    labels the failure issues "auto-port": one attempt per tag.
+#   round1   auto-port-round.yml: port, publish (branch port/<tag>), the gate build (full
+#            makepkg, namcap, smoke test), the independent review, the gate.
+#   round2   the single fix round, with round 1's gate and review findings.
+#   land     pull request "Port patches onto upstream <tag>" (Fixes the failure issues),
+#            squash-merged on the gated commit, then build.yml is dispatched.
+#   report   comments the outcome on the failure issues (landed / gave up, with links).
+#
+# Dispatch (testing): channel, tag, dry_run. A dry run, and every run off main, stops after
+# the gate: nothing lands, no issue is touched, the port branch is deleted again.
+on:
+  # Reacts only to finished runs of our own build workflow and checks out the default
+  # branch, never the triggering run's code or artifacts.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [build]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Channel whose package the gate builds
+        type: choice
+        options: [stable, beta]
+        default: stable
+      tag:
+        description: Upstream tag to port to, e.g. v02.09.02.62
+        type: string
+        required: true
+      dry_run:
+        description: Stop after the gate (always the case off main)
+        type: boolean
+        default: true
+
+permissions: {}
+
+# One auto-port per tag at a time; scheduled detection runs share one group.
+concurrency:
+  group: auto-port-${{ github.ref }}-${{ inputs.tag || 'detect' }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event != 'pull_request')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      port: ${{ steps.detect.outputs.port }}
+      dry_run: ${{ steps.detect.outputs.dry_run }}
+      channel: ${{ steps.detect.outputs.channel }}
+      tag: ${{ steps.detect.outputs.tag }}
+      commit: ${{ steps.detect.outputs.commit }}
+      pkgname: ${{ steps.detect.outputs.pkgname }}
+      pkgver: ${{ steps.detect.outputs.pkgver }}
+      pkgrel: ${{ steps.detect.outputs.pkgrel }}
+      release_tag: ${{ steps.detect.outputs.release_tag }}
+      prev: ${{ steps.detect.outputs.prev }}
+      issues: ${{ steps.detect.outputs.issues }}
+      base_ref: ${{ steps.detect.outputs.base_ref }}
+      base: ${{ steps.base.outputs.base }}
+      arch_image: ${{ steps.base.outputs.arch_image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Base commit and build image
+        id: base
+        run: |
+          echo "base=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
+          image=$(sed -n 's/^  ARCH_IMAGE: //p' .github/workflows/build.yml)
+          [[ $image =~ ^archlinux/archlinux:[a-z-]+@sha256:[0-9a-f]{64}$ ]] || { echo "::error::ARCH_IMAGE not found in build.yml"; exit 1; }
+          echo "arch_image=$image" | tee -a "$GITHUB_OUTPUT"
+      - name: Detect
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          REF_NAME: ${{ github.ref_name }}
+          OUT_DIR: ${{ runner.temp }}/context
+        run: bash ci/auto-port/detect.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.detect.outputs.port == 'true'
+        with:
+          name: failure-context
+          path: ${{ runner.temp }}/context/
+          if-no-files-found: error
+
+  # One attempt per tag: the label stops the next build run's detect from porting it again.
+  claim:
+    needs: detect
+    if: needs.detect.outputs.port == 'true' && needs.detect.outputs.issues != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUES: ${{ needs.detect.outputs.issues }}
+      TAG: ${{ needs.detect.outputs.tag }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Label and tell the failure issues
+        run: |
+          gh label create auto-port --color 5319e7 --force \
+            --description "The auto-port took this failure on (one attempt per upstream tag)"
+          for n in $ISSUES; do
+            [[ $n =~ ^[0-9]+$ ]]
+            gh issue edit "$n" --add-label auto-port
+            gh issue comment "$n" --body "Auto-port started for upstream \`$TAG\`: $RUN_URL"
+          done
+
+  round1:
+    needs: [detect, claim]
+    if: >-
+      !cancelled() && needs.detect.outputs.port == 'true' &&
+      needs.claim.result != 'failure'
+    permissions:
+      checks: write
+      contents: write
+      issues: write
+    uses: ./.github/workflows/auto-port-round.yml
+    with:
+      round: 1
+      base: ${{ needs.detect.outputs.base }}
+      base_ref: ${{ needs.detect.outputs.base_ref }}
+      dry_run: ${{ needs.detect.outputs.dry_run == 'true' }}
+      channel: ${{ needs.detect.outputs.channel }}
+      tag: ${{ needs.detect.outputs.tag }}
+      prev: ${{ needs.detect.outputs.prev }}
+      commit: ${{ needs.detect.outputs.commit }}
+      pkgname: ${{ needs.detect.outputs.pkgname }}
+      pkgver: ${{ needs.detect.outputs.pkgver }}
+      pkgrel: ${{ needs.detect.outputs.pkgrel }}
+      release_tag: ${{ needs.detect.outputs.release_tag }}
+      arch_image: ${{ needs.detect.outputs.arch_image }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # The single fix round: the porter gets round 1's findings once.
+  round2:
+    needs: [detect, round1]
+    if: >-
+      !cancelled() && needs.round1.outputs.head != '' &&
+      needs.round1.outputs.ok != 'true'
+    permissions:
+      checks: write
+      contents: write
+      issues: write
+    uses: ./.github/workflows/auto-port-round.yml
+    with:
+      round: 2
+      head: ${{ needs.round1.outputs.head }}
+      base: ${{ needs.detect.outputs.base }}
+      base_ref: ${{ needs.detect.outputs.base_ref }}
+      dry_run: ${{ needs.detect.outputs.dry_run == 'true' }}
+      channel: ${{ needs.detect.outputs.channel }}
+      tag: ${{ needs.detect.outputs.tag }}
+      prev: ${{ needs.detect.outputs.prev }}
+      commit: ${{ needs.detect.outputs.commit }}
+      pkgname: ${{ needs.detect.outputs.pkgname }}
+      pkgver: ${{ needs.detect.outputs.pkgver }}
+      pkgrel: ${{ needs.detect.outputs.pkgrel }}
+      release_tag: ${{ needs.detect.outputs.release_tag }}
+      arch_image: ${{ needs.detect.outputs.arch_image }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # Lands the gated commit under the main rulesets: a pull request (required by the
+  # "main: pull request" ruleset), merged by squash on exactly the gated head (sha=), which
+  # GitHub signs (required_signatures; GitHub's rebase merge would leave unsigned commits).
+  # The required check "required" is the check run the round's ci-status job created on
+  # that head from the gate build's result (pull_request runs of bot pull requests never
+  # start). The workflow token's push does not trigger workflows, so build.yml is
+  # dispatched. Needs: "Allow GitHub Actions to create and approve pull requests" and
+  # squash merges allowed (repository and ruleset); see the README.
+  land:
+    needs: [detect, round1, round2]
+    if: >-
+      !cancelled() && needs.detect.outputs.dry_run == 'false' &&
+      (needs.round1.outputs.ok == 'true' || needs.round2.outputs.ok == 'true')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      pr: ${{ steps.land.outputs.pr }}
+      merged: ${{ steps.land.outputs.merged }}
+      build_run: ${{ steps.build.outputs.url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.detect.outputs.tag }}
+      BASE: ${{ needs.detect.outputs.base }}
+      HEAD: ${{ needs.round1.outputs.ok == 'true' && needs.round1.outputs.head || needs.round2.outputs.head }}
+      ISSUES: ${{ needs.detect.outputs.issues }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: port-r${{ needs.round1.outputs.ok == 'true' && '1' || '2' }}
+          path: ${{ runner.temp }}/port
+      - name: Pull request and squash merge
+        id: land
+        run: |
+          set -euo pipefail
+          [[ $HEAD =~ ^[0-9a-f]{40}$ && $BASE =~ ^[0-9a-f]{40}$ ]]
+          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          [ "$main" = "$BASE" ] || { echo "::error::main moved to $main"; exit 1; }
+          branch=$(gh api "repos/$GH_REPO/git/ref/heads/port/$TAG" --jq .object.sha)
+          [ "$branch" = "$HEAD" ] || { echo "::error::port/$TAG is at $branch, not $HEAD"; exit 1; }
+          {
+            echo "Automated port of the patch series onto upstream [\`$TAG\`](https://github.com/bambulab/BambuStudio/releases/tag/$TAG)."
+            echo "The gate build (makepkg, namcap, smoke test) passed on $HEAD, the independent review said MERGE."
+            echo "Run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            echo
+            for n in $ISSUES; do echo "Fixes #$n"; done
+            echo
+            echo "---"
+            echo
+            cat "$RUNNER_TEMP/port/pr-body.md"
+          } >"$RUNNER_TEMP/body.md"
+          gh pr create --base main --head "port/$TAG" \
+            --title "Port patches onto upstream $TAG" --body-file "$RUNNER_TEMP/body.md"
+          pr=$(gh pr view "port/$TAG" --json number --jq .number)
+          echo "pr=$pr" >>"$GITHUB_OUTPUT"
+          msg=$(printf 'Automated port, gated in %s\n\n%s' "$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID" \
+            "$(for n in $ISSUES; do echo "Fixes #$n"; done)")
+          gh api -X PUT "repos/$GH_REPO/pulls/$pr/merge" -f merge_method=squash -f sha="$HEAD" \
+            -f commit_title="Port patches onto upstream $TAG (#$pr)" -f commit_message="$msg" --silent
+          echo "merged=true" >>"$GITHUB_OUTPUT"
+          echo "main is now $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+      - name: Build both channels
+        id: build
+        run: |
+          before=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          gh workflow run build.yml --ref main
+          url=""
+          for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            sleep 5
+            url=$(gh run list --workflow build.yml --event workflow_dispatch --branch main \
+              --created ">=$before" --limit 1 --json url --jq '.[0].url // empty')
+            [ -n "$url" ] && break
+          done
+          echo "url=${url:-$GITHUB_SERVER_URL/$GH_REPO/actions/workflows/build.yml}" | tee -a "$GITHUB_OUTPUT"
+      - name: Close the failure issues
+        if: always() && steps.land.outputs.merged == 'true'
+        env:
+          PR: ${{ steps.land.outputs.pr }}
+        run: |
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/port/$TAG" --silent || true
+          for n in $ISSUES; do
+            [ "$(gh issue view "$n" --json state --jq .state)" = CLOSED ] ||
+              gh issue close "$n" --reason completed --comment "Fixed by #$PR."
+          done
+
+  # A dry run's branch would stop a real port of the tag.
+  cleanup-dry-run:
+    needs: [detect, round1, round2]
+    if: always() && needs.detect.outputs.dry_run == 'true' && needs.round1.outputs.head != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.detect.outputs.tag }}
+    steps:
+      - name: Delete the dry run's branch
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/port/$TAG" --silent || true
+
+  report:
+    needs: [detect, round1, round2, land]
+    if: ${{ !cancelled() && needs.detect.outputs.port == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.detect.outputs.tag }}
+      ISSUES: ${{ needs.detect.outputs.issues }}
+      DRY_RUN: ${{ needs.detect.outputs.dry_run }}
+      LAND: ${{ needs.land.result }}
+      MERGED: ${{ needs.land.outputs.merged }}
+      PR: ${{ needs.land.outputs.pr }}
+      BUILD_RUN: ${{ needs.land.outputs.build_run }}
+      R1_OK: ${{ needs.round1.outputs.ok }}
+      R1_FAILED: ${{ needs.round1.outputs.failed }}
+      R1_RESULT: ${{ needs.round1.result }}
+      R1_REPRODUCED: ${{ needs.round1.outputs.reproduced }}
+      R2_OK: ${{ needs.round2.outputs.ok }}
+      R2_FAILED: ${{ needs.round2.outputs.failed }}
+      R2_RESULT: ${{ needs.round2.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Outcome
+        run: |
+          status=0
+          if [ "$MERGED" = true ]; then
+            outcome="Landed as #$PR. Both channels build now: $BUILD_RUN (the release comment follows here)."
+          elif [ "$LAND" = failure ] || [ "$LAND" = cancelled ]; then
+            outcome="Gave up: every gate passed, but landing failed ($LAND); see the land job. Nothing was released."
+            status=1
+          elif [ "$R1_OK" = true ] || [ "$R2_OK" = true ]; then
+            outcome="Dry run: every gate passed (patch set reproduced unchanged: ${R1_REPRODUCED:-unknown}); nothing landed."
+          else
+            if [ "$R2_RESULT" != skipped ]; then failed=${R2_FAILED:-"round 2: $R2_RESULT"}; else failed=${R1_FAILED:-"round 1: $R1_RESULT"}; fi
+            outcome=$(printf 'Gave up after %s:\n\n%s\n\nNothing landed; this issue stays for a human. The auto-port does not retry this tag (label auto-port).' \
+              "$([ "$R2_RESULT" != skipped ] && echo 'round 2' || echo 'round 1')" "$failed")
+            status=1
+          fi
+          {
+            echo "## Auto-port onto \`$TAG\`"
+            echo
+            echo "$outcome"
+            echo
+            echo "Run (gate and review findings in its summary and artifacts): $RUN_URL"
+          } | tee "$RUNNER_TEMP/outcome.md" >>"$GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" != true ]; then
+            for n in $ISSUES; do
+              [[ $n =~ ^[0-9]+$ ]]
+              gh issue comment "$n" --body-file "$RUNNER_TEMP/outcome.md"
+            done
+          fi
+          exit $status
