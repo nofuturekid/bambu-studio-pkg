@@ -1,4 +1,4 @@
-# bambu-studio-arch
+# bambu-studio-pkg
 
 An Arch Linux package of [BambuStudio](https://github.com/bambulab/BambuStudio), the slicer
 for Bambu Lab printers, built from a pinned upstream release tag with a few crash fixes that
@@ -10,7 +10,7 @@ This is an unofficial package. It is not made or endorsed by Bambu Lab.
 ## Install
 
 Download the `.pkg.tar.zst` and `SHA256SUMS` from the
-[latest release](https://github.com/nofuturekid/bambu-studio-arch/releases/latest), then:
+[latest release](https://github.com/nofuturekid/bambu-studio-pkg/releases/latest), then:
 
 ```sh
 sha256sum -c SHA256SUMS
