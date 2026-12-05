@@ -147,9 +147,11 @@ When a channel build fails because upstream broke the patches,
 1. **Detect** (after every `build` run on `main`; [`ci/auto-port/detect.sh`](ci/auto-port/detect.sh)):
    an open `Build failed: <channel> <tag>` issue opened by the workflow, failed in
    `prepare()` (a patch does not apply) or `build()` (compile or link), for the tag
-   `ci/plan.sh` plans now, and not labelled `auto-port`. The label is set when the port
-   starts: **one attempt per upstream tag**. When stable and beta fail on the same tag, one
-   port serves both issues.
+   `ci/plan.sh` plans now, and no failure issue of that tag, open or closed, is labelled
+   `auto-port`. The label is set when the port starts and stays on the issue after it
+   closes: **one attempt per upstream tag**, also after a landed port (a later failure of
+   the same tag is left to a human). When stable and beta fail on the same tag, one port
+   serves both issues.
 2. **Port** (Claude Code, [claude-code-action](https://github.com/anthropics/claude-code-action)
    pinned by SHA, Opus): applies the series in `prepare()` order onto the tag with
    `git am --3way` ([`ci/port/rebase-series.sh`](ci/port/rebase-series.sh)), resolves
@@ -161,7 +163,9 @@ When a channel build fails because upstream broke the patches,
    checked operations of [`ci/port/port_mcp.py`](ci/port/port_mcp.py), run from a read-only
    copy of the base commit. Nothing is built where the token is.
 3. **Publish** (no Claude): takes only the series' patch files, derives the PKGBUILD
-   ([`ci/auto-port/pkgbuild.py`](ci/auto-port/pkgbuild.py): pin moved to the tag, dropped
+   ([`ci/auto-port/pkgbuild.py`](ci/auto-port/pkgbuild.py): pin moved to the tag (always
+   with `ci/pin.sh stable`, also for a beta-only port, so `main` may then pin a pre-release
+   tag and `verify` checks that tag; every channel build pins its own tag anyway), dropped
    patches out of `source=()`, `sha256sums=()` and `prepare()`, checksums; `pkgrel`
    unchanged) and commits to `port/<tag>` through the API, so GitHub signs the commit.
 4. **Gate build**: [`build-channel.yml`](.github/workflows/build-channel.yml) on exactly that
@@ -177,10 +181,13 @@ When a channel build fails because upstream broke the patches,
    one, the head is GitHub-verified on top of the base, and `main` has not moved.
 7. **One fix round**: if anything after the port fails, the porter gets the gate build
    excerpt, the gate reasons and the review once, and steps 3-6 run again. No further retry.
-8. **Land**: pull request `Port patches onto upstream <tag>` (`Fixes #<issue>`),
-   squash-merged by the workflow on exactly the gated head (a commit GitHub signs; linear;
-   the required check is set; no approvals required), then `build.yml` is dispatched and
-   builds both channels as usual (stable: release, beta: pre-release).
+8. **Land**: pull request `Port patches onto upstream <tag>` (`Fixes #<issue>`; the
+   porter's notes follow as a code block, so nothing in them closes issues or mentions
+   anyone), squash-merged by the workflow on exactly the gated head (a commit GitHub signs;
+   linear; the required check is set; no approvals required). The failure issues are then
+   closed and checked closed, and only then `build.yml` is dispatched (a channel with an
+   open failure issue is skipped); it builds both channels as usual (stable: release,
+   beta: pre-release). When nothing lands, `port/<tag>` is deleted.
 9. **Report**: the outcome (landed with the PR and build run, or gave up with the failing
    step) is commented on the failure issue; the release job comments the release link
    there too.
@@ -190,7 +197,13 @@ a CMake flag) or that no patch causes is left to a human, as is a failure of the
 test or the release. A dropped patch leaves stale mentions in comments of the PKGBUILD and
 in this README; tidy them by hand. The gate build runs upstream code, so a hostile upstream
 release could fake its own result; the independent review is what judges the patches.
-Text the Claude jobs write (pull request body, findings) is public.
+Both Claude jobs read the upstream tree, and Claude Code also loads `CLAUDE.md` files it
+finds there: upstream text can try to steer them (prompt injection). The hard gates (patch
+files only, derived PKGBUILD, gate build from the base commit) bound what that can change,
+but not what a patch does. Text the Claude jobs write (pull request body, findings) is
+public. Landing needs `main` unchanged from the start of the run to the merge (1-3 h); if
+it moved (a merge in between), or the run was cancelled, the port does not land and the tag
+stays labelled.
 
 Landing needs two repository settings: **Settings → Actions → General → Allow GitHub
 Actions to create and approve pull requests**, and **squash merging** allowed (repository
@@ -202,8 +215,10 @@ rewrites the commits without a signature, which the `main (no bypass)` ruleset r
 touched, and `port/<tag>` is deleted again.
 
 **Stopping it:** disable the `auto-port` workflow (Actions → auto-port → Disable workflow).
-To stop one tag, label its failure issue `auto-port`; to port a tag again, delete the
-`port/<tag>` branch and remove the label.
+To stop one tag, label its failure issue `auto-port`. To port a tag again (after it gave
+up, `main` moved or the run was cancelled), remove the `auto-port` label from every failure
+issue of that tag, open or closed, delete the `port/<tag>` branch if it is still there, and
+start a build (or dispatch `auto-port` with `dry_run` off).
 
 ### Maintaining the package
 

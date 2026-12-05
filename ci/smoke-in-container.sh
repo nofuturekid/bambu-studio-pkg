@@ -15,9 +15,22 @@
 #          /out       the built package (exactly one *.pkg.tar.zst), read-only
 set -euo pipefail
 
-echo "==> Smoke test"
+# Setup is its own stage in the failure issue (ci/failure-excerpt.sh): a mirror or network
+# failure here says nothing about the package. pacman runs up to three times for that.
+echo "==> Smoke test setup"
+retry() { # <command...>: up to three attempts, 30 s apart
+	local i
+	for i in 1 2 3; do
+		"$@" && return 0
+		[ "$i" -eq 3 ] || {
+			echo "smoke setup: attempt $i failed, retrying in 30 s" >&2
+			sleep 30
+		}
+	done
+	return 1
+}
 pacman-key --init >/dev/null 2>&1
-pacman -Syu --noconfirm --needed --disable-sandbox xorg-server-xvfb xorg-xauth namcap >/dev/null
+retry pacman -Syu --noconfirm --needed --disable-sandbox xorg-server-xvfb xorg-xauth namcap >/dev/null
 shopt -s nullglob
 pkgs=(/out/*.pkg.tar.zst)
 [ ${#pkgs[@]} -eq 1 ] || {
@@ -27,8 +40,9 @@ pkgs=(/out/*.pkg.tar.zst)
 pkg=${pkgs[0]}
 
 echo "--- install"
-pacman -U --noconfirm --disable-sandbox "$pkg" >/dev/null
+retry pacman -U --noconfirm --disable-sandbox "$pkg" >/dev/null
 
+echo "==> Smoke test"
 # After the install: namcap reports dependencies of an installed package as satisfied.
 echo "--- namcap $(basename "$pkg")"
 namcap "$pkg" | tee /tmp/namcap.txt

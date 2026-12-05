@@ -12,11 +12,17 @@
 #            makepkg, namcap, smoke test), the independent review, the gate.
 #   round2   the single fix round, with round 1's gate and review findings.
 #   land     pull request "Port patches onto upstream <tag>" (Fixes the failure issues),
-#            squash-merged on the gated commit, then build.yml is dispatched.
+#            squash-merged on the gated commit, the failure issues closed (checked), then
+#            build.yml is dispatched (its check jobs skip a channel while its issue is open).
+#   cleanup  deletes port/<tag> when nothing landed (dry run or gave up); the label on the
+#            failure issues keeps the tag from being ported again.
 #   report   comments the outcome on the failure issues (landed / gave up, with links).
 #
 # Dispatch (testing): channel, tag, dry_run. A dry run, and every run off main, stops after
 # the gate: nothing lands, no issue is touched, the port branch is deleted again.
+#
+# Limits: the port lands only if main has not moved since detect; otherwise (and when a run
+# is cancelled) the tag stays labelled and a human restarts it (README, "Auto-port").
 name: auto-port
 
 on:
@@ -43,9 +49,12 @@ on:
 
 permissions: {}
 
-# One auto-port per tag at a time; scheduled detection runs share one group.
+# One auto-port at a time, whatever started it (a build run or a dispatch, from any branch:
+# all of them create port/<tag>), so two runs never port the same tag in parallel. GitHub
+# keeps one pending run per group: a newer one replaces it, which loses nothing for runs
+# after builds (detect looks at all open failure issues again).
 concurrency:
-  group: auto-port-${{ github.ref }}-${{ inputs.tag || 'detect' }}
+  group: auto-port
   cancel-in-progress: false
 
 jobs:
@@ -238,7 +247,11 @@ jobs:
             echo
             echo "---"
             echo
-            cat "$RUNNER_TEMP/port/pr-body.md"
+            echo "The porter's notes, verbatim (as code, so issue references and mentions in them do nothing):"
+            echo
+            # An indented code block: no line of Claude's text can end it early, and GitHub
+            # neither closes issues nor notifies anyone from text inside it.
+            sed 's/^/    /' "$RUNNER_TEMP/port/pr-body.md"
           } >"$RUNNER_TEMP/body.md"
           gh pr create --base main --head "port/$TAG" \
             --title "Port patches onto upstream $TAG" --body-file "$RUNNER_TEMP/body.md"
@@ -250,6 +263,24 @@ jobs:
             -f commit_title="Port patches onto upstream $TAG (#$pr)" -f commit_message="$msg" --silent
           echo "merged=true" >>"$GITHUB_OUTPUT"
           echo "main is now $(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+      # Before build.yml: its check jobs skip a channel while that channel's failure issue is
+      # open, and the "Fixes #n" closing may come late or not at all.
+      - name: Close the failure issues
+        id: close
+        if: steps.land.outputs.merged == 'true'
+        env:
+          PR: ${{ steps.land.outputs.pr }}
+        run: |
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/port/$TAG" --silent || true
+          for n in $ISSUES; do
+            [[ $n =~ ^[0-9]+$ ]]
+            [ "$(gh issue view "$n" --json state --jq .state)" = CLOSED ] ||
+              gh issue close "$n" --reason completed --comment "Fixed by #$PR."
+          done
+          for n in $ISSUES; do
+            state=$(gh issue view "$n" --json state --jq .state)
+            [ "$state" = CLOSED ] || { echo "::error::issue #$n is still $state"; exit 1; }
+          done
       - name: Build both channels
         id: build
         run: |
@@ -263,21 +294,13 @@ jobs:
             [ -n "$url" ] && break
           done
           echo "url=${url:-$GITHUB_SERVER_URL/$GH_REPO/actions/workflows/build.yml}" | tee -a "$GITHUB_OUTPUT"
-      - name: Close the failure issues
-        if: always() && steps.land.outputs.merged == 'true'
-        env:
-          PR: ${{ steps.land.outputs.pr }}
-        run: |
-          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/port/$TAG" --silent || true
-          for n in $ISSUES; do
-            [ "$(gh issue view "$n" --json state --jq .state)" = CLOSED ] ||
-              gh issue close "$n" --reason completed --comment "Fixed by #$PR."
-          done
 
-  # A dry run's branch would stop a real port of the tag.
-  cleanup-dry-run:
-    needs: [detect, round1, round2]
-    if: always() && needs.detect.outputs.dry_run == 'true' && needs.round1.outputs.head != ''
+  # A branch left behind would stop a later port of the tag (detect), and after a round its
+  # head carries a green "required" check from the gate build even when the review or the
+  # gate said no. Landing deletes the branch itself.
+  cleanup:
+    needs: [detect, round1, round2, land]
+    if: always() && needs.round1.outputs.head != '' && needs.land.outputs.merged != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -286,7 +309,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.detect.outputs.tag }}
     steps:
-      - name: Delete the dry run's branch
+      - name: Delete the port branch
         run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/port/$TAG" --silent || true
 
   report:
@@ -318,8 +341,11 @@ jobs:
       - name: Outcome
         run: |
           status=0
-          if [ "$MERGED" = true ]; then
+          if [ "$MERGED" = true ] && [ -n "$BUILD_RUN" ]; then
             outcome="Landed as #$PR. Both channels build now: $BUILD_RUN (the release comment follows here)."
+          elif [ "$MERGED" = true ]; then
+            outcome="Landed as #$PR, but closing the failure issues or starting build.yml failed (see the land job). Close any failure issue still open; the next scheduled build then builds the channel."
+            status=1
           elif [ "$LAND" = failure ] || [ "$LAND" = cancelled ]; then
             outcome="Gave up: every gate passed, but landing failed ($LAND); see the land job. Nothing was released."
             status=1

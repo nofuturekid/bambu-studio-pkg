@@ -4,9 +4,11 @@
 # After a build run (EVENT=workflow_run): the open "Build failed: <channel> <tag>" issues
 # that build-channel.yml opened (author github-actions) for a failure in prepare() (a patch
 # does not apply) or build() (compile or link), whose tag is still the one ci/plan.sh plans
-# for that channel, and that carry no "auto-port" label yet (the label marks a tag the
-# auto-port already took on: one attempt per tag). The first such tag is ported (stable
-# before beta); when stable and beta fail on the same tag, one port serves both issues.
+# for that channel, and whose tag no failure issue labelled "auto-port" names, open or closed
+# (the label marks a tag the auto-port already took on and stays on the issue after it is
+# closed: one attempt per tag, also after a landed port, so a later failure of the same tag
+# goes to a human). The first such tag is ported (stable before beta); when stable and beta
+# fail on the same tag, one port serves both issues.
 #
 # Dispatched (EVENT=workflow_dispatch): INPUT_CHANNEL and INPUT_TAG, whatever the issues
 # say. INPUT_DRY_RUN, or a run off main, makes it a dry run: everything up to the gate runs,
@@ -42,6 +44,12 @@ failures=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --limit 200 --json
 		 stage: ((.body | capture("(?m)^Stage: (?<s>.*)$").s) // ""),
 		 labels: [.labels[].name], body}')
 
+# Tags the auto-port already took on: any failure issue by github-actions labelled
+# "auto-port", in any state. To port a tag again, remove the label from its issues.
+ported=$(gh issue list -R "$GITHUB_REPOSITORY" --state all --label auto-port --limit 500 --json title,author |
+	jq -c '[.[] | select(.author.login == "app/github-actions") |
+		(.title | capture("^Build failed: (?:stable|beta) (?<tag>[vV][0-9]+(\\.[0-9]+){3})$")) | .tag] | unique')
+
 if [ "$EVENT" = workflow_dispatch ]; then
 	channel=$INPUT_CHANNEL tag=$INPUT_TAG
 	[[ $tag =~ $tag_re ]] || {
@@ -63,12 +71,12 @@ else
 	plan=$(mktemp)
 	GITHUB_OUTPUT=$plan GITHUB_STEP_SUMMARY=/dev/null bash ci/plan.sh >/dev/null
 	current=$(sed -n 's/^matrix=//p' "$plan" | jq -c '[.include[] | {channel, tag: .upstream_tag}]')
-	candidate=$(jq -sc --argjson cur "$current" '
-		[.[] | select((.labels | index("auto-port")) | not) |
+	candidate=$(jq -sc --argjson cur "$current" --argjson ported "$ported" '
+		[.[] | select(.tag as $t | $ported | index($t) | not) |
 			select(.stage | startswith("prepare()") or startswith("build()")) |
 			select({channel, tag} as $c | $cur | index($c))] |
 		sort_by(.channel != "stable") | first // empty' <<<"$failures")
-	[ -n "$candidate" ] || nothing "no failure issue to port (open, unported, prepare()/build(), current tag)"
+	[ -n "$candidate" ] || nothing "no failure issue to port (open, tag never taken on, prepare()/build(), current tag)"
 	channel=$(jq -r .channel <<<"$candidate")
 	tag=$(jq -r .tag <<<"$candidate")
 	[[ $tag =~ $tag_re ]]
