@@ -68,14 +68,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The container gets a copy without .git: the fetched upstream source and makepkg run in
+      # it, and nothing there can touch the checkout the later steps read.
       - name: Lint, fetch the pinned source, apply the patches, check ci/pin.sh
         run: |
-          docker run --rm -v "$PWD:/work/pkg" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+          mkdir "$RUNNER_TEMP/pkg"
+          tar -cf - --exclude=./.git . | tar -xf - -C "$RUNNER_TEMP/pkg"
+          docker run --rm -v "$RUNNER_TEMP/pkg:/work/pkg" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             "$ARCH_IMAGE" bash /work/pkg/ci/verify-in-container.sh
       # makepkg rewrites the pkgver line from pkgver(); the pin in the repository must already
       # be what pkgver() derives from _commit.
       - name: The pkgver line matches pkgver()
-        run: git diff --exit-code PKGBUILD
+        run: diff -u PKGBUILD "$RUNNER_TEMP/pkg/PKGBUILD"
       # The auto-port's tools: the porter's MCP server refuses injected arguments, the series
       # export and the derived PKGBUILD behave (ci/port/test_*.py); the porter's PR notes are
       # quoted inert, the required check waits for the gate, the port branch is cleaned up

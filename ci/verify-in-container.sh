@@ -5,8 +5,8 @@
 # compiling anything. Then checks that ci/pin.sh rewrites this PKGBUILD into the stable and
 # beta variants the scheduled build uses.
 #
-# Mounts:  /work/pkg  the repository checkout
-# Env:     HOST_UID, HOST_GID  the runner user, who gets the checkout back at exit.
+# Mounts:  /work/pkg  a copy of the repository checkout, without .git
+# Env:     HOST_UID, HOST_GID  the runner user, who gets the copy back at exit.
 set -euo pipefail
 trap 'chown -R "$HOST_UID:$HOST_GID" /work/pkg' EXIT
 
