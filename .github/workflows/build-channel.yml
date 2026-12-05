@@ -131,6 +131,9 @@ jobs:
         # Below the job limit, so the cache of an unfinished build is still saved.
         timeout-minutes: 320
         run: |
+          # The default run shell has no pipefail; without it the tee below would hide a
+          # failed build.
+          set -o pipefail
           mkdir -p ~/arch-cache/ccache "$RUNNER_TEMP/out"
           # Peak memory use (RAM + swap) for the log; the job count is set from free RAM.
           ( peak=0; while sleep 30; do
