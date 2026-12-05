@@ -26,8 +26,10 @@ else
 	next="While this issue is open, scheduled runs skip the $channel build of \`$tag\`. Fix the patches or the PKGBUILD in a pull request (raise \`pkgrel\` if the upstream version is already released) and close this issue with it (\`Fixes #<this issue>\`); the next scheduled run then builds again."
 fi
 
-number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --limit 200 --json number,title |
-	jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | first // empty')
+# Only issues this workflow opened count: the repository is public, and anyone could
+# open an issue with the same title to pause a channel.
+number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --limit 200 --json number,title,author |
+	jq -r --arg t "$title" '[.[] | select(.title == $t and .author.login == "app/github-actions") | .number] | first // empty')
 if [ "$find" = true ]; then
 	[ -z "$number" ] || echo "$number"
 	exit 0
