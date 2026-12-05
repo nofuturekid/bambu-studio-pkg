@@ -1,7 +1,9 @@
 # One channel (stable or beta) of a scheduled or dispatched build, called by build.yml with
 # the upstream release that ci/plan.sh resolved:
 #
-#   check    is the release tag already published? Then nothing else runs.
+#   check    (publish only) is a failure issue for this channel and upstream tag open? Then
+#            nothing else runs until it is closed (e.g. by the fixing pull request).
+#            Is the release tag already published? Then nothing else runs either.
 #   build    pin the PKGBUILD to the upstream commit (ci/pin.sh), build it in an Arch
 #            container, check the package file name, write SHA256SUMS.
 #   release  (publish only) create the GitHub release with the package and SHA256SUMS.
@@ -60,18 +62,35 @@ jobs:
   check:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
     outputs:
       state: ${{ steps.state.outputs.state }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Is ${{ inputs.release_tag }} already released?
+      - name: Is ${{ inputs.release_tag }} already released, or a failure issue open?
         id: state
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
+          CHANNEL: ${{ inputs.channel }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
+          # An open failure issue stops the rebuild (and a new comment) every 6 hours; the
+          # fix closes it. Only for publishing runs: they are the ones that open issues, and
+          # a dry run on a fix branch must still build.
+          if [ "$PUBLISH" = true ]; then
+            issue=$(bash ci/report-failure.sh --find "$CHANNEL" "$UPSTREAM_TAG")
+            if [ -n "$issue" ]; then
+              echo "state=blocked" | tee -a "$GITHUB_OUTPUT"
+              echo "::notice::$CHANNEL $UPSTREAM_TAG: failure issue $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$issue is open, not building until it is closed"
+              exit 0
+            fi
+          fi
           state=$(bash ci/release-state.sh "$TAG" "$PKGFILE")
           echo "state=$state" | tee -a "$GITHUB_OUTPUT"
           if [ "$state" = published ]; then

@@ -10,6 +10,9 @@
 set -euo pipefail
 trap 'chown -R "$HOST_UID:$HOST_GID" /work/pkg' EXIT
 
+# The image ships the pacman keyring without its secret key; without a new one, the
+# archlinux-keyring upgrade hook fails with "There is no secret key available to sign with".
+pacman-key --init
 pacman -Syu --noconfirm --needed --disable-sandbox git namcap
 useradd -m builder
 mkdir -p /work/src /work/build
@@ -22,7 +25,8 @@ runuser -u builder -- env HOME=/home/builder SRCDEST=/work/src BUILDDIR=/work/bu
   bash -c 'cd /work/pkg && makepkg --printsrcinfo >/dev/null && makepkg --nobuild --nodeps --noconfirm'
 
 # ci/pin.sh, run on copies with the pin of this PKGBUILD: the stable rewrite must change
-# nothing, the beta rewrite must give bambu-studio-beta replacing bambu-studio.
+# nothing, the beta rewrite must give bambu-studio-beta replacing bambu-studio, with
+# pkgrel <pkgrel>.1 (the release tag ci/plan.sh plans for beta).
 pin() { sed -n "s/^$1=//p" /work/pkg/PKGBUILD; }
 for channel in stable beta; do
   mkdir -p "/work/pin-$channel"
@@ -32,11 +36,11 @@ done
 chown -R builder:builder /work/pin-stable /work/pin-beta
 diff -u /work/pkg/PKGBUILD /work/pin-stable/PKGBUILD
 runuser -u builder -- bash -c 'cd /work/pin-beta && makepkg --printsrcinfo' >/work/beta.srcinfo
-for want in 'pkgbase = bambu-studio' 'pkgname = bambu-studio-beta' 'provides = bambu-studio' 'conflicts = bambu-studio'; do
+for want in 'pkgbase = bambu-studio' 'pkgname = bambu-studio-beta' 'provides = bambu-studio' 'conflicts = bambu-studio' "pkgrel = $(pin pkgrel)\\.1"; do
   grep -qE "^[[:space:]]*$want\$" /work/beta.srcinfo || {
     cat /work/beta.srcinfo
     echo "beta PKGBUILD: missing '$want'" >&2
     exit 1
   }
 done
-echo "ci/pin.sh: stable unchanged, beta is bambu-studio-beta (pkgbase bambu-studio, provides/conflicts bambu-studio)"
+echo "ci/pin.sh: stable unchanged, beta is bambu-studio-beta $(pin pkgver)-$(pin pkgrel).1 (pkgbase bambu-studio, provides/conflicts bambu-studio)"

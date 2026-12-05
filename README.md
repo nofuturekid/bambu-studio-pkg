@@ -41,14 +41,17 @@ offers to download it from Bambu Lab on first start, into `~/.config/BambuStudio
 
 Tools that mirror these releases rely on this; it does not change:
 
-- Release tag: exactly `v<pkgver>-<pkgrel>`, e.g. `v2.9.2.62.r0.g23a33758-2`.
+- Release tag: exactly `v<pkgver>-<pkgrel>`, e.g. `v2.9.2.62.r0.g23a33758-2` (stable) or
+  `v2.9.2.62.r0.g23a33758-2.1` (beta).
 - Assets: exactly one `<pkgname>-<pkgver>-<pkgrel>-x86_64.pkg.tar.zst` and `SHA256SUMS`.
 - Stable releases are normal releases (marked latest), beta releases are pre-releases.
 - The release notes name the upstream tag and the exact upstream commit that was built.
 
 `pkgver` comes from `git describe` on the upstream commit (`v02.09.02.62` at commit
 `23a33758…` gives `2.9.2.62.r0.g23a33758`); `pkgrel` comes from the [PKGBUILD](PKGBUILD) on
-`main`.
+`main`. Beta packages get that `pkgrel` plus `.1` (`2` becomes `2.1`), so a beta release
+never has the tag or file name of a stable one, even when upstream promotes a pre-release
+to stable under the same tag.
 
 ## What the package changes
 
@@ -104,9 +107,15 @@ plugin closes file descriptor 8. Starting it with fd 8 taken avoids it:
   file name is exactly the planned one, and `release` publishes it.
 - **Failures** (a patch does not apply, the build fails, the release tag is taken) open an
   issue titled `Build failed: <channel> <upstream tag>` with the failing stage, a log excerpt
-  and the run link; a repeat failure comments on the open issue. A failed `plan` opens
-  `Build failed: plan`; a pre-release with an unexpected tag name is skipped with a warning
-  instead. Nothing is closed or fixed automatically, and the next scheduled run tries again.
+  and the run link. While that issue is open, scheduled and dispatched runs skip that
+  channel's build of that upstream tag (`check` logs a notice with the issue link) instead
+  of rebuilding and commenting every 6 hours. Closing the issue, e.g. with `Fixes #<n>` in
+  the pull request that fixes the build, lets the next run build again; a new upstream tag
+  is built regardless (its issue title differs). Dry runs and runs off `main` are not
+  skipped, so a fix branch can be tested. A failed `plan` opens `Build failed: plan`, and
+  each later failed `plan` comments on it (no skip: `plan` is cheap); a pre-release with an
+  unexpected tag name is skipped with a warning instead. Nothing is closed or fixed
+  automatically.
 - **Pull requests** run `verify` (namcap, fetch the commit pinned in the PKGBUILD, apply the
   patches, run `pkgver()`, check the stable and beta rewrites of `ci/pin.sh`; no compile)
   and `required`, the check the `main` ruleset requires.
@@ -130,8 +139,8 @@ newest one.
   `pkgver()` prints; `verify` fails otherwise). After the merge the next scheduled run builds
   it.
 - **Rebuild a version that is already released** (a patch change, a new dependency):
-  raise `pkgrel`. The next scheduled run publishes `v<pkgver>-<pkgrel+1>` for every
-  channel. `pkgrel` applies to both channels and stays as it is when upstream moves. Never
+  raise `pkgrel`. The next scheduled run publishes `v<pkgver>-<pkgrel+1>` for stable
+  (`v<pkgver>-<pkgrel+1>.1` for beta). `pkgrel` applies to both channels and stays as it is when upstream moves. Never
   lower it: that would publish already released versions again under a lower release number.
 - **GitHub turns off schedules** in public repositories after 60 days without repository
   activity; re-enable the `build` workflow in the Actions tab if that happens.

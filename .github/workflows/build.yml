@@ -7,7 +7,9 @@
 #                      the one check the main ruleset requires.
 #   schedule           every 6 hours on main: "plan" reads the upstream releases, then each
 #                      channel runs build-channel.yml (check -> build -> release, or an issue
-#                      on failure). A channel whose release tag already exists is skipped.
+#                      on failure). A channel whose release tag already exists is skipped,
+#                      and so is one whose "Build failed: <channel> <tag>" issue is open
+#                      (until it is closed).
 #                      A failed plan opens a "Build failed: plan" issue (plan-failed).
 #   workflow_dispatch  the same as the schedule. Off main, or with dry_run, nothing is
 #                      published and no issue is opened: the package is only uploaded as a
@@ -16,15 +18,16 @@
 # Channels (ci/plan.sh):
 #   stable  latest upstream release            -> bambu-studio, GitHub release (latest)
 #   beta    newest upstream pre-release, only if its version is above stable
-#           -> bambu-studio-beta (provides/conflicts bambu-studio), GitHub pre-release
+#           -> bambu-studio-beta (provides/conflicts bambu-studio), GitHub pre-release,
+#           pkgrel <pkgrel>.1 so its tag never equals a stable one
 #
 # Pinning: plan resolves each upstream tag to its commit; the build rewrites its own copy of
 # the PKGBUILD to that commit (ci/pin.sh). Nothing is committed back to main.
 #
 # Release contract (a mirror downloads these): tag v<pkgver>-<pkgrel>, assets exactly
 # <pkgname>-<pkgver>-<pkgrel>-x86_64.pkg.tar.zst and SHA256SUMS. pkgrel comes from the
-# PKGBUILD on main, so raising it in a pull request rebuilds the current upstream version on
-# the next scheduled run.
+# PKGBUILD on main (beta: that pkgrel plus ".1"), so raising it in a pull request rebuilds
+# the current upstream version on the next scheduled run.
 #
 # Tag pushes no longer build anything: releases and their tags are created by this workflow.
 name: build

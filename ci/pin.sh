@@ -8,7 +8,9 @@
 #   stable  keeps pkgname=bambu-studio
 #   beta    pkgname=bambu-studio-beta, provides and conflicts bambu-studio (same files);
 #           pkgbase=bambu-studio keeps makepkg's $srcdir ($BUILDDIR/$pkgbase/src) the same
-#           as stable, so both channels share ccache hits
+#           as stable, so both channels share ccache hits; pkgrel=<pkgrel>.1, so the beta
+#           package and release tag never equal a stable one, even when upstream promotes
+#           a pre-release to stable under the same tag (ci/plan.sh plans the same pkgrel)
 set -euo pipefail
 
 die() {
@@ -45,6 +47,9 @@ beta)
 	grep -q '^\(pkgbase\|provides\|conflicts\)=' PKGBUILD && die "the PKGBUILD already sets pkgbase/provides/conflicts"
 	sed -i "s/^pkgname=bambu-studio\$/pkgbase=bambu-studio\npkgname=bambu-studio-beta\nprovides=('bambu-studio')\nconflicts=('bambu-studio')/" PKGBUILD
 	grep -qx 'pkgname=bambu-studio-beta' PKGBUILD || die "could not set pkgname"
+	pkgrel=$(sed -n 's/^pkgrel=//p' PKGBUILD)
+	[[ $pkgrel =~ ^[1-9][0-9]*$ ]] || die "unexpected pkgrel '$pkgrel'"
+	set_line pkgrel "$pkgrel.1"
 	;;
 *) die "unknown channel '$channel'" ;;
 esac

@@ -76,6 +76,21 @@ patches came about. The README has the short version.
   `makepkg --printsrcinfo`), then `makepkg` runs without `-s`. Publishing is a separate job
   that never runs upstream code, so the token that can create releases never exists where
   the build ran.
+- The Arch image ships its pacman keyring without the local secret key, so the container
+  scripts run `pacman-key --init` before `pacman -Syu`; otherwise every `archlinux-keyring`
+  upgrade logs "There is no secret key available to sign with" from its install hook.
+
+## Channels and release tags
+
+- The beta rewrite (`ci/pin.sh beta`) sets `pkgrel=<pkgrel>.1` next to the package name.
+  Without it, an upstream pre-release that is promoted to stable under the same tag would
+  give both channels the release tag `v<pkgver>-<pkgrel>`: the stable build would find the
+  beta release under its tag and fail. `ci/plan.sh` plans the same `<pkgrel>.1` for beta,
+  and the build checks the package file name against it.
+- A failed channel build opens `Build failed: <channel> <upstream tag>`; while it is open,
+  publishing runs skip that channel and tag in `check` (`ci/report-failure.sh --find`), so
+  a broken build is not retried and commented on every 6 hours. The fixing pull request
+  closes it (`Fixes #<n>`). Dry runs ignore it, so a fix branch can be built first.
 
 ## Known issue: silent exit when started from a terminal
 

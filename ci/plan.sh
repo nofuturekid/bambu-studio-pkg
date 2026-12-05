@@ -8,7 +8,8 @@
 #           -> bambu-studio-beta
 #
 # Each entry carries the upstream tag, the commit it resolves to (the build pins that
-# commit), pkgver, pkgrel (from the PKGBUILD in this checkout) and the release tag
+# commit), pkgver, pkgrel (from the PKGBUILD in this checkout; <pkgrel>.1 for beta, as
+# ci/pin.sh rewrites it, so a beta tag never equals a stable one) and the release tag
 # v<pkgver>-<pkgrel>. Whether that release already exists is decided per channel by the
 # check job, after the channel's concurrency group lets it run.
 #
@@ -38,8 +39,8 @@ jq -r --arg re "$tag_re" '.[] | select(.prerelease and (.draft | not)) | .tag_na
 beta=$(jq -r --arg re "$tag_re" '.[] | select(.prerelease and (.draft | not)) | .tag_name |
 	select(test($re))' <<<"$releases" | sed -E 's/^[vV](.*)$/\1 &/' | sort -V -k1,1 | tail -n 1 | cut -d' ' -f2)
 
-entry() { # <channel> <pkgname> <tag>
-	local channel=$1 pkgname=$2 tag=$3 commit ver pkgver
+entry() { # <channel> <pkgname> <tag> <pkgrel>
+	local channel=$1 pkgname=$2 tag=$3 pkgrel=$4 commit ver pkgver
 	[[ $tag =~ ^[vV][0-9]+(\.[0-9]+){3}$ ]] || die "$channel: unexpected upstream tag '$tag'"
 	# commits/<ref> peels annotated tags to the commit.
 	commit=$(gh api "repos/$upstream/commits/$tag" --jq .sha)
@@ -62,11 +63,11 @@ entry() { # <channel> <pkgname> <tag>
 	echo "| --- | --- | --- | --- | --- |"
 } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 
-entries=("$(entry stable bambu-studio "$stable")")
+entries=("$(entry stable bambu-studio "$stable" "$pkgrel")")
 # Compared without the v/V (entry above has checked that stable starts with one).
 if [ -n "$beta" ] && [ "${beta:1}" != "${stable:1}" ] &&
 	[ "$(printf '%s\n%s\n' "${stable:1}" "${beta:1}" | sort -V | tail -n 1)" = "${beta:1}" ]; then
-	entries+=("$(entry beta bambu-studio-beta "$beta")")
+	entries+=("$(entry beta bambu-studio-beta "$beta" "$pkgrel.1")")
 else
 	echo "beta: newest pre-release ${beta:-(none)} is not above stable $stable, no beta build" >&2
 	echo "beta: newest pre-release \`${beta:-none}\` is not above stable, no beta build" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"

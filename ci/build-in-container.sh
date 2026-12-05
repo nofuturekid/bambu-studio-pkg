@@ -10,6 +10,9 @@
 set -euo pipefail
 trap 'chown -R "$HOST_UID:$HOST_GID" /work/pkg /cache /out' EXIT
 
+# The image ships the pacman keyring without its secret key; without a new one, the
+# archlinux-keyring upgrade hook fails with "There is no secret key available to sign with".
+pacman-key --init
 # Arch does not support partial upgrades: -Syu, so the image digest pins only the starting
 # point and every build uses the current toolchain.
 pacman -Syu --noconfirm --needed --disable-sandbox git ccache

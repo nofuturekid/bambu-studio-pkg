@@ -3,9 +3,9 @@
 # rebuilt around a git source; see README.md for the deviations and the patches.
 
 # The pin for pull request checks and local builds. CI builds the current upstream release
-# instead: ci/pin.sh rewrites _tag, _commit, pkgver (and pkgname for the beta channel) in
-# its own checkout at build time. When moving the pin by hand, set _commit to the commit the
-# tag resolves to and the pkgver line to what pkgver() prints.
+# instead: ci/pin.sh rewrites _tag, _commit, pkgver (and pkgname and pkgrel for the beta
+# channel) in its own checkout at build time. When moving the pin by hand, set _commit to the
+# commit the tag resolves to and the pkgver line to what pkgver() prints.
 _tag=v02.09.02.62
 _commit=23a33758933e712c6041e1f8f135f7d6b50004aa
 

@@ -4,9 +4,9 @@
 #
 # Usage: ci/release-state.sh <release tag> <package file name>
 # Prints "none" (tag absent: build and publish) or "published" (the release exists and holds
-# the package: nothing to do). Fails when the tag exists without that package, e.g. an
-# upstream pre-release that was promoted to stable: both channels would need the same tag,
-# and when a draft release for the tag is left over from a failed upload.
+# the package: nothing to do). Fails when the tag exists without that package (a tag made
+# by hand; the channels cannot collide, beta has its own pkgrel <pkgrel>.1), and when a
+# draft release for the tag is left over from a failed upload.
 #
 # Env: GH_TOKEN, GITHUB_REPOSITORY.
 set -euo pipefail
