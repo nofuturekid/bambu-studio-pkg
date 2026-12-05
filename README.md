@@ -143,7 +143,7 @@ newest one.
   (`v<pkgver>-<pkgrel+1>.1` for beta). `pkgrel` applies to both channels and stays as it is when upstream moves. Never
   lower it: that would publish already released versions again under a lower release number.
 - **GitHub turns off schedules** in public repositories after 60 days without repository
-  activity; re-enable the `build` workflow in the Actions tab if that happens.
+  activity; `keepalive.yml` re-enables the scheduled workflows monthly so that does not happen silently.
 
 Local build (the pin in the PKGBUILD):
 

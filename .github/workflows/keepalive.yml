@@ -1,0 +1,32 @@
+# GitHub disables scheduled workflows in a public repository after 60 days without
+# repository activity (releases made by workflows do not count), silently stopping the
+# build. Re-enabling a workflow resets that timer, so this does it monthly for every
+# workflow with a schedule trigger (build.yml) and for itself. No commits needed.
+#
+# When a workflow with a schedule is added, add its file name to the list below.
+name: keepalive
+
+on:
+  schedule:
+    - cron: "41 5 3 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  enable:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable the scheduled workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          for wf in build.yml keepalive.yml; do
+            gh workflow enable "$wf"
+            echo "enabled $wf"
+          done
