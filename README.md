@@ -217,7 +217,8 @@ rewrites the commits without a signature, which the `main (no bypass)` ruleset r
 
 **Testing:** Run workflow (`auto-port`) with a channel, an upstream tag and `dry_run`
 (always a dry run off `main`): everything up to the gate runs, nothing lands, no issue is
-touched, and `port/<tag>` is deleted again.
+touched, and `port/<tag>` is deleted again. Only one run waits in the `auto-port`
+concurrency group: a dispatch still waiting is replaced by a later run (e.g. after a build).
 
 **Stopping it:** disable the `auto-port` workflow (Actions → auto-port → Disable workflow).
 To stop one tag, label its failure issue `auto-port`. To port a tag again (after it gave

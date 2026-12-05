@@ -2,7 +2,10 @@
 # Builds the package inside the Arch container (called by .github/workflows/build.yml).
 # Runs as root in the container, compiles as the unprivileged user "builder".
 #
-# Mounts:  /work/pkg  the repository checkout (PKGBUILD, patches)
+# Mounts:  /work/pkg  a copy of the repository tree without .git (PKGBUILD, patches),
+#                     writable by the build
+#          /trusted   ci/ and tests/ of the trusted commit, read-only (this script runs
+#                     from there, so the build cannot rewrite it while bash reads it)
 #          /cache     ccache, restored and saved by actions/cache on the host
 #          /out       receives the built package
 # Env:     HOST_UID, HOST_GID  the runner user; every mount is handed back to it at exit,

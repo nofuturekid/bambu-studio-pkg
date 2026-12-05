@@ -11,8 +11,9 @@
 #   3. GUI start: the app opens the cube under xvfb-run and is still running after 30 s
 #      (no crash on start-up, where most of the patched GUI code runs).
 #
-# Mounts:  /work/pkg  the repository checkout (tests/), read-only
-#          /out       the built package (exactly one *.pkg.tar.zst), read-only
+# Mounts:  /work/pkg  ci/ and tests/ of the trusted commit (never seen by the build), read-only
+#          /out       the built package (exactly one *.pkg.tar.zst, copied out of the build's
+#                     output), read-only
 set -euo pipefail
 
 # Setup is its own stage in the failure issue (ci/failure-excerpt.sh): a mirror or network

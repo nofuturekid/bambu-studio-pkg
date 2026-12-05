@@ -183,6 +183,17 @@ jobs:
           bash ci/pin.sh "$CHANNEL" "$UPSTREAM_TAG" "$COMMIT" "$PKGVER"
           git diff PKGBUILD
 
+      # The build runs upstream and patched code as "builder", which can write everything it
+      # is given. So it gets a copy of the tree without .git (pinned PKGBUILD and patches
+      # included), and every step after it runs scripts and test data from a copy of HEAD's
+      # ci/ and tests/ taken here, mounted read-only. The checkout itself (its .git, read by
+      # the checkout post-step, and the files hashed for the cache key) is never mounted.
+      - name: Separate the build tree from the trusted scripts
+        run: |
+          mkdir "$RUNNER_TEMP/trusted" "$RUNNER_TEMP/pkg" "$RUNNER_TEMP/out" "$RUNNER_TEMP/dist"
+          git archive HEAD ci tests | tar -xf - -C "$RUNNER_TEMP/trusted"
+          tar -cf - --exclude=./.git . | tar -xf - -C "$RUNNER_TEMP/pkg"
+
       - name: Free disk space
         run: |
           df -h /
@@ -217,7 +228,7 @@ jobs:
           # The default run shell has no pipefail; without it the tee below would hide a
           # failed build.
           set -o pipefail
-          mkdir -p ~/arch-cache/ccache "$RUNNER_TEMP/out"
+          mkdir -p ~/arch-cache/ccache
           # Peak memory use (RAM + swap) for the log; the job count is set from free RAM.
           ( peak=0; while sleep 30; do
               used=$(free -m | awk '/^Mem:/{m=$3} /^Swap:/{s=$3} END{print m+s}')
@@ -227,9 +238,10 @@ jobs:
           rc=0
           # The log is kept for the failure issue (ci/failure-excerpt.sh).
           docker run --rm --name build \
-            -v "$PWD:/work/pkg" -v "$HOME/arch-cache:/cache" -v "$RUNNER_TEMP/out:/out" \
+            -v "$RUNNER_TEMP/pkg:/work/pkg" -v "$HOME/arch-cache:/cache" -v "$RUNNER_TEMP/out:/out" \
+            -v "$RUNNER_TEMP/trusted:/trusted:ro" \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-            "$ARCH_IMAGE" bash /work/pkg/ci/build-in-container.sh 2>&1 |
+            "$ARCH_IMAGE" bash /trusted/ci/build-in-container.sh 2>&1 |
             tee "$RUNNER_TEMP/build.log" || rc=$?
           kill "$sampler"
           echo "peak memory (RAM + swap): $(cat "$RUNNER_TEMP/peak-mib" 2>/dev/null || echo '?') MiB"
@@ -250,6 +262,8 @@ jobs:
           path: ~/arch-cache/ccache
           key: ccache-${{ inputs.commit }}-${{ hashFiles('PKGBUILD', '*.patch') }}-${{ github.run_id }}-${{ inputs.channel }}
 
+      # The build could write anything into out/: only the planned package, a regular file,
+      # is copied on into dist/, which the smoke test, SHA256SUMS and the upload use.
       - name: Check the package
         run: |
           shopt -s nullglob
@@ -261,19 +275,24 @@ jobs:
             echo "::error::expected exactly $PKGFILE, found ${#files[@]}: ${files[*]}"
             exit 1
           fi
-          echo "built $PKGFILE ($(du -h "$PKGFILE" | cut -f1))"
+          if [ -L "$PKGFILE" ] || [ ! -f "$PKGFILE" ]; then
+            echo "::error::$PKGFILE is not a regular file"
+            exit 1
+          fi
+          cp -- "$PKGFILE" "$RUNNER_TEMP/dist/"
+          echo "built $PKGFILE ($(du -h "$RUNNER_TEMP/dist/$PKGFILE" | cut -f1))"
 
       # In a fresh container, as a user installs it; appended to the build log, so a failure
       # reaches the failure issue's excerpt.
       - name: Smoke test (namcap, headless slice, GUI start)
         run: |
           set -o pipefail
-          docker run --rm -v "$PWD:/work/pkg:ro" -v "$RUNNER_TEMP/out:/out:ro" \
+          docker run --rm -v "$RUNNER_TEMP/trusted:/work/pkg:ro" -v "$RUNNER_TEMP/dist:/out:ro" \
             "$ARCH_IMAGE" bash /work/pkg/ci/smoke-in-container.sh 2>&1 | tee -a "$RUNNER_TEMP/build.log"
 
       - name: Write SHA256SUMS
         run: |
-          cd "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/dist"
           sha256sum "$PKGFILE" > SHA256SUMS
           cat SHA256SUMS
 
@@ -281,15 +300,15 @@ jobs:
         with:
           name: ${{ inputs.pkgname }}-x86_64${{ inputs.artifact_suffix }}
           path: |
-            ${{ runner.temp }}/out/*.pkg.tar.zst
-            ${{ runner.temp }}/out/SHA256SUMS
+            ${{ runner.temp }}/dist/${{ env.PKGFILE }}
+            ${{ runner.temp }}/dist/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
 
       - name: Log excerpt for the failure issue
         if: failure()
-        run: bash ci/failure-excerpt.sh "$RUNNER_TEMP/build.log" > "$RUNNER_TEMP/excerpt.md"
+        run: bash "$RUNNER_TEMP/trusted/ci/failure-excerpt.sh" "$RUNNER_TEMP/build.log" > "$RUNNER_TEMP/excerpt.md"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
