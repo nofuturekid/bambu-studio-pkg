@@ -36,7 +36,9 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 	echo "uncommitted changes in $up" >&2
 	exit 1
 fi
-if git diff "$tag" HEAD | grep -qE '^\+(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>)( |$)'; then
+# Captured first: a failing git diff must fail the export, not pass the check.
+series_diff=$(git diff --no-color --no-ext-diff --no-textconv "$tag" HEAD)
+if grep -qE '^\+(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>)( |$)' <<<"$series_diff"; then
 	echo "conflict markers in the series" >&2
 	exit 1
 fi

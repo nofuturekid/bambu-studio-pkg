@@ -193,3 +193,36 @@ def test_pkgbuild_refuses_new_or_odd_patch_files(world, tmp_path):
             "v01.00.00.02", commit, f"1.0.0.2.r0.g{commit[:8]}", check=False,
         )
         assert r.returncode != 0 and bad in r.stderr
+
+
+def test_export_refuses_conflict_markers_in_the_porter_environment(world, tmp_path):
+    """The porter runs export through port_mcp.py's git environment. A series that still
+    holds conflict markers must fail the export there (an earlier environment made
+    git diff die inside the check, which then passed)."""
+    sys.path.insert(0, str(PORT))
+    import port_mcp
+
+    up, pkg = world
+    home = tmp_path / "home"
+    home.mkdir()
+    env = port_mcp.git_env(str(home))
+    env.update(
+        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+        GIT_COMMITTER_EMAIL="t@t",
+    )
+    start = subprocess.run(
+        ["bash", PORT / "rebase-series.sh", "v01.00.00.02", up, pkg],
+        env=env, capture_output=True, text=True,
+    )
+    assert start.returncode == 2, start.stdout + start.stderr
+    # Resolve badly: leave the markers in and force them through git add.
+    subprocess.run(["git", "-C", up, "add", "c.txt"], env=env, check=True)
+    subprocess.run(["git", "-C", up, "am", "--continue"], env=env, check=True,
+                   capture_output=True)
+    out = subprocess.run(
+        ["bash", PORT / "export-series.sh", "v01.00.00.02", up, pkg],
+        env=env, capture_output=True, text=True,
+    )
+    assert out.returncode != 0
+    assert "conflict markers in the series" in out.stderr
+    assert "external diff died" not in out.stderr

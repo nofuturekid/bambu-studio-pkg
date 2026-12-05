@@ -12,8 +12,9 @@ already canonical (no ".", "..", "//", leading "-", nothing under .git) and
 must resolve inside the clone without passing a symlink; git gets them after
 "--" as literal pathspecs. Revisions go after --end-of-options.
 
-git runs with a minimal environment (no secrets), no hooks, fsmonitor,
-pager, external diff or textconv, no file:// transport, and with
+git runs with a minimal environment (no secrets), no hooks, fsmonitor or
+pager, every diff with --no-ext-diff --no-textconv (an empty diff.external
+would be run as a command and die), no file:// transport, and with
 core.symlinks=false, so no git operation can create a symlink in the tree.
 The scripts it runs come from the same (read-only) directory as this file
 (ci/port/ of a read-only copy of main).
@@ -99,7 +100,6 @@ def git_env(home):
         "core.symlinks": "false",
         "core.pager": "cat",
         "protocol.file.allow": "never",
-        "diff.external": "",
     }
     env = {
         "PATH": "/usr/bin:/bin",

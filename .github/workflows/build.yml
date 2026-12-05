@@ -3,8 +3,9 @@
 #
 # Triggers:
 #   pull_request       only "verify" (namcap, fetch the pinned commit, apply the patches,
-#                      check ci/pin.sh; no compile) and the "required" aggregator, which is
-#                      the one check the main ruleset requires.
+#                      check ci/pin.sh, the auto-port tool tests; no compile) and the
+#                      "required" aggregator, which is the one check the main ruleset
+#                      requires.
 #   schedule           every 6 hours on main: "plan" reads the upstream releases, then each
 #                      channel runs build-channel.yml (check -> build -> release, or an issue
 #                      on failure). A channel whose release tag already exists is skipped,
@@ -75,6 +76,13 @@ jobs:
       # be what pkgver() derives from _commit.
       - name: The pkgver line matches pkgver()
         run: git diff --exit-code PKGBUILD
+      # The auto-port's tools: the porter's MCP server refuses injected arguments, the series
+      # export and the derived PKGBUILD behave (ci/port/test_*.py).
+      - name: Auto-port tool tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q pytest==8.4.1
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider ci/port
 
   # The one check the main ruleset requires.
   required:
