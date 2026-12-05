@@ -7,10 +7,11 @@
 #              (a commit GitHub signs).
 #   ci         build-channel.yml on exactly that commit: full makepkg in the container with
 #              ccache, namcap, the smoke test. No secrets, read-only.
-#   ci-status  creates the check run "required" (the main ruleset's required check) on the
-#              head from that result: bot-created pull requests get no real CI run.
 #   review     a second Claude run with a fresh context, read-only: MERGE or REJECT.
 #   gate       no Claude, from the base commit: ci/auto-port/gate.sh.
+#   ci-status  creates the check run "required" (the main ruleset's required check) on the
+#              head: success only when the gate build passed on it and the gate said ok;
+#              bot-created pull requests get no real CI run.
 #
 # Round 2 is the single fix round: the porter starts from round 1's head and gets its
 # gate build log, gate reasons and review findings once.
@@ -324,38 +325,6 @@ jobs:
       gate_ref: ${{ needs.publish.outputs.head }}
       artifact_suffix: -r${{ inputs.round }}
 
-  # GitHub holds workflow runs started by github-actions[bot] (its pull requests) for
-  # approval, so build.yml's "required" job never runs for the landing pull request. The
-  # ci job above is the real check of the same commit; its result becomes the check run
-  # "required" on the head, created with the workflow token, i.e. by the GitHub Actions app
-  # (integration 15368), the source the main ruleset expects for that check.
-  ci-status:
-    needs: [publish, ci]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.ci.result != 'skipped' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      checks: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      HEAD: ${{ needs.publish.outputs.head }}
-      CI_RESULT: ${{ needs.ci.result }}
-      CI_SHA: ${{ needs.ci.outputs.sha }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-    steps:
-      - name: Set the required check on the head
-        run: |
-          [[ $HEAD =~ ^[0-9a-f]{40}$ ]]
-          conclusion=failure
-          if [ "$CI_RESULT" = success ] && [ "$CI_SHA" = "$HEAD" ]; then
-            conclusion=success
-          fi
-          jq -n --arg sha "$HEAD" --arg c "$conclusion" --arg url "$RUN_URL" --arg r "$CI_RESULT" '{
-            name: "required", head_sha: $sha, status: "completed", conclusion: $c, details_url: $url,
-            output: {title: "Auto-port gate build: \($r)",
-                     summary: "Full makepkg in the Arch container, namcap and the smoke test on this commit: \($r). Run: \($url)"}}' |
-            gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq '"check run \(.id) by app \(.app.slug) (\(.app.id)): \(.conclusion)"'
-
   review:
     needs: [publish, ci]
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.ci.result != 'skipped' }}
@@ -556,6 +525,42 @@ jobs:
         with:
           name: findings-r${{ inputs.round }}
           path: ${{ runner.temp }}/out/
+
+  # GitHub holds workflow runs started by github-actions[bot] (its pull requests) for
+  # approval, so build.yml's "required" job never runs for the landing pull request. The
+  # ci job is the real check of the same commit; together with the gate it becomes the check
+  # run "required" on the head, created with the workflow token, i.e. by the GitHub Actions
+  # app (integration 15368), the source the main ruleset expects for that check. It is set
+  # only after the gate, and green only when the gate said ok: a head the review rejected
+  # never carries a green required check, not even while round 2 runs.
+  ci-status:
+    needs: [publish, ci, gate]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.ci.result != 'skipped' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      checks: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD: ${{ needs.publish.outputs.head }}
+      CI_RESULT: ${{ needs.ci.result }}
+      CI_SHA: ${{ needs.ci.outputs.sha }}
+      GATE_OK: ${{ needs.gate.outputs.ok }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Set the required check on the head
+        run: |
+          [[ $HEAD =~ ^[0-9a-f]{40}$ ]]
+          conclusion=failure gate=failed
+          [ "$GATE_OK" = true ] && gate=passed
+          if [ "$CI_RESULT" = success ] && [ "$CI_SHA" = "$HEAD" ] && [ "$GATE_OK" = true ]; then
+            conclusion=success
+          fi
+          jq -n --arg sha "$HEAD" --arg c "$conclusion" --arg url "$RUN_URL" --arg r "$CI_RESULT" --arg g "$gate" '{
+            name: "required", head_sha: $sha, status: "completed", conclusion: $c, details_url: $url,
+            output: {title: "Auto-port gate build: \($r), gate: \($g)",
+                     summary: "Full makepkg in the Arch container, namcap and the smoke test on this commit: \($r). Review and landing gate: \($g). Run: \($url)"}}' |
+            gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq '"check run \(.id) by app \(.app.slug) (\(.app.id)): \(.conclusion)"'
 
   summary:
     needs: [port, publish, ci, review, gate]

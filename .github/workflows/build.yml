@@ -77,12 +77,14 @@ jobs:
       - name: The pkgver line matches pkgver()
         run: git diff --exit-code PKGBUILD
       # The auto-port's tools: the porter's MCP server refuses injected arguments, the series
-      # export and the derived PKGBUILD behave (ci/port/test_*.py).
+      # export and the derived PKGBUILD behave (ci/port/test_*.py); the porter's PR notes are
+      # quoted inert, the required check waits for the gate, the port branch is cleaned up
+      # and one concurrency group covers every trigger (ci/auto-port/test_*.py).
       - name: Auto-port tool tests
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q pytest==8.4.1
-          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider ci/port
+          "$RUNNER_TEMP/venv/bin/pip" install -q pytest==8.4.1 pyyaml==6.0.2
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider ci/port ci/auto-port
 
   # The one check the main ruleset requires.
   required:

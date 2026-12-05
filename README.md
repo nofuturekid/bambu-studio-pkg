@@ -170,24 +170,28 @@ When a channel build fails because upstream broke the patches,
    unchanged) and commits to `port/<tag>` through the API, so GitHub signs the commit.
 4. **Gate build**: [`build-channel.yml`](.github/workflows/build-channel.yml) on exactly that
    commit (full `makepkg` in the container with ccache, `namcap`, the smoke test), with
-   `ci/`, `tests/` and the workflow from the base commit. Its result becomes the check run
-   `required` on the head.
+   `ci/`, `tests/` and the workflow from the base commit.
 5. **Independent review**: a second Claude run with a fresh context, read-only, no shell:
    each patch still does what it is for, every drop is backed by an upstream commit, nothing
    beyond the port. It answers `MERGE` or `REJECT`.
 6. **Gate** (no Claude, from the base commit; [`ci/auto-port/gate.sh`](ci/auto-port/gate.sh)):
    gate build succeeded on the head, review said `MERGE`, only the series' patch files
    (changed or dropped) and the PKGBUILD differ, the PKGBUILD is byte for byte the derived
-   one, the head is GitHub-verified on top of the base, and `main` has not moved.
+   one, the head is GitHub-verified on top of the base, and `main` has not moved. Only then
+   is the check run `required` set on the head: green when the gate build and the gate
+   passed, red otherwise.
 7. **One fix round**: if anything after the port fails, the porter gets the gate build
    excerpt, the gate reasons and the review once, and steps 3-6 run again. No further retry.
 8. **Land**: pull request `Port patches onto upstream <tag>` (`Fixes #<issue>`; the
-   porter's notes follow as a code block, so nothing in them closes issues or mentions
-   anyone), squash-merged by the workflow on exactly the gated head (a commit GitHub signs;
-   linear; the required check is set; no approvals required). The failure issues are then
+   porter's notes follow in a code block that no line of them can end
+   ([`ci/auto-port/pr_body.py`](ci/auto-port/pr_body.py)), with closing keywords and
+   mentions defused, so nothing in them closes issues or notifies anyone), squash-merged
+   by the workflow on exactly the gated head (a commit GitHub signs; linear; the required
+   check is set; no approvals required). The failure issues are then
    closed and checked closed, and only then `build.yml` is dispatched (a channel with an
    open failure issue is skipped); it builds both channels as usual (stable: release,
-   beta: pre-release). When nothing lands, `port/<tag>` is deleted.
+   beta: pre-release). When nothing lands (dry run, gave up, cancelled), `port/<tag>` is
+   deleted.
 9. **Report**: the outcome (landed with the PR and build run, or gave up with the failing
    step) is commented on the failure issue; the release job comments the release link
    there too.
@@ -202,8 +206,9 @@ finds there: upstream text can try to steer them (prompt injection). The hard ga
 files only, derived PKGBUILD, gate build from the base commit) bound what that can change,
 but not what a patch does. Text the Claude jobs write (pull request body, findings) is
 public. Landing needs `main` unchanged from the start of the run to the merge (1-3 h); if
-it moved (a merge in between), or the run was cancelled, the port does not land and the tag
-stays labelled.
+it moved (a merge in between), the gate or the land job refuses, the run reports the port
+as given up, and the tag stays labelled. A cancelled run reports nothing and also leaves
+the tag labelled. Restart either as under **Stopping it**.
 
 Landing needs two repository settings: **Settings → Actions → General → Allow GitHub
 Actions to create and approve pull requests**, and **squash merging** allowed (repository

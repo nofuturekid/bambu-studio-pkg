@@ -197,7 +197,7 @@ jobs:
   # "main: pull request" ruleset), merged by squash on exactly the gated head (sha=), which
   # GitHub signs (required_signatures; GitHub's rebase merge would leave unsigned commits).
   # The required check "required" is the check run the round's ci-status job created on
-  # that head from the gate build's result (pull_request runs of bot pull requests never
+  # that head after the gate passed (pull_request runs of bot pull requests never
   # start). The workflow token's push does not trigger workflows, so build.yml is
   # dispatched. Needs: "Allow GitHub Actions to create and approve pull requests" and
   # squash merges allowed (repository and ruleset); see the README.
@@ -225,6 +225,11 @@ jobs:
       HEAD: ${{ needs.round1.outputs.ok == 'true' && needs.round1.outputs.head || needs.round2.outputs.head }}
       ISSUES: ${{ needs.detect.outputs.issues }}
     steps:
+      # ci/auto-port/pr_body.py from the base commit, never from the port.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.detect.outputs.base }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: port-r${{ needs.round1.outputs.ok == 'true' && '1' || '2' }}
@@ -247,11 +252,11 @@ jobs:
             echo
             echo "---"
             echo
-            echo "The porter's notes, verbatim (as code, so issue references and mentions in them do nothing):"
+            echo "The porter's notes (as code; closing keywords and mentions in them are defused):"
             echo
-            # An indented code block: no line of Claude's text can end it early, and GitHub
-            # neither closes issues nor notifies anyone from text inside it.
-            sed 's/^/    /' "$RUNNER_TEMP/port/pr-body.md"
+            # A fence longer than any backtick run in Claude's text, line endings normalised:
+            # no line can end the block early.
+            python3 -I ci/auto-port/pr_body.py "$RUNNER_TEMP/port/pr-body.md"
           } >"$RUNNER_TEMP/body.md"
           gh pr create --base main --head "port/$TAG" \
             --title "Port patches onto upstream $TAG" --body-file "$RUNNER_TEMP/body.md"
@@ -295,12 +300,13 @@ jobs:
           done
           echo "url=${url:-$GITHUB_SERVER_URL/$GH_REPO/actions/workflows/build.yml}" | tee -a "$GITHUB_OUTPUT"
 
-  # A branch left behind would stop a later port of the tag (detect), and after a round its
-  # head carries a green "required" check from the gate build even when the review or the
-  # gate said no. Landing deletes the branch itself.
+  # A branch left behind would stop a later port of the tag (detect). Runs whenever a port
+  # started and nothing merged (dry run, gave up, a failed publish or land, a cancelled run),
+  # not only when a round reported a head: publish may create the branch and still fail.
+  # Landing deletes the branch itself.
   cleanup:
     needs: [detect, round1, round2, land]
-    if: always() && needs.round1.outputs.head != '' && needs.land.outputs.merged != 'true'
+    if: always() && needs.detect.outputs.port == 'true' && needs.land.outputs.merged != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
