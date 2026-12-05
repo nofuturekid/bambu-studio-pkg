@@ -1,9 +1,13 @@
-# Arch package for BambuStudio, built from a pinned upstream tag.
+# Arch package for BambuStudio, built from a pinned upstream commit.
 # Started from the AUR bambu-studio PKGBUILD (Maintainer: Leo LI <i@hardrain980.com>),
 # rebuilt around a git source; see README.md for the deviations and the patches.
 
-# Move the pin deliberately; pkgver() derives the version from it automatically.
+# The pin for pull request checks and local builds. CI builds the current upstream release
+# instead: ci/pin.sh rewrites _tag, _commit, pkgver (and pkgname for the beta channel) in
+# its own checkout at build time. When moving the pin by hand, set _commit to the commit the
+# tag resolves to and the pkgver line to what pkgver() prints.
 _tag=v02.09.02.62
+_commit=23a33758933e712c6041e1f8f135f7d6b50004aa
 
 pkgname=bambu-studio
 pkgver=2.9.2.62.r0.g23a33758
@@ -28,7 +32,7 @@ makedepends=('cmake' 'extra-cmake-modules' 'git' 'libxkbcommon' 'libxkbcommon-x1
 # back into options temporarily and build once.
 options=(!lto !debug strip)
 source=(
-	"BambuStudio::git+https://github.com/bambulab/BambuStudio.git#tag=$_tag"
+	"BambuStudio::git+https://github.com/bambulab/BambuStudio.git#commit=$_commit"
 	'BambuStudio.desktop'
 	'0001-src-slic3r-CMakeLists.txt-avoid-linking-to-the-depre.patch'
 	'0002-deps-OpenSSL-honor-CMAKE_BUILD_PARALLEL_LEVEL.patch'
@@ -39,8 +43,17 @@ source=(
 	'0007-PR12303-five-gui-crash-fixes-from-orcaslicer.patch'
 	'0008-deps-Boost-locale-source-group-cmake-4.5.patch'
 )
-# The git commit hash pins the source content; the local files are our own.
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+# The commit hash pins the upstream source; the local files have real checksums.
+sha256sums=('SKIP'
+            '06137b1a4034f23fb5e55f9f291a30b28ed48c8d019982f53d182b4232d2cb41'
+            'd2dfcce6ee03c8272babe23383130fd1e13f3f9db3e31e5f53f02373bfdcb35a'
+            '94f095cc9e29970886a7ba7184ff8ed8dbaf520203b3337bbd00097bf5a1ef6a'
+            '818c82711bdca013281a37550d9a94833bd72f372f13ebc2ee5a94ead44218c5'
+            '4dcbe0dded2a9a611f343836699253039d6cf79b55dc217a847077f6f7d9652c'
+            'bc8f6b492b7ca2fe27a01bf5fc742acad59cd116bd9e73dfe48ad841a42c9241'
+            '7058f8ecfde89769267c70d08860b0e2cc573e5f8322bd18247cc074f26e4c25'
+            '8171c3a7755267b5c83d386ecbbefb02ea8f8070db4d7ff9a749f8f900aea4c1'
+            '6c7be3541842c4862c4625b035680480dab93dc33e19b1cad0748dd9b6bd72a3')
 
 pkgver() {
 	cd "$srcdir/BambuStudio"

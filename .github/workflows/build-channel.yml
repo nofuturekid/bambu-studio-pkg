@@ -1,0 +1,297 @@
+# One channel (stable or beta) of a scheduled or dispatched build, called by build.yml with
+# the upstream release that ci/plan.sh resolved:
+#
+#   check    is the release tag already published? Then nothing else runs.
+#   build    pin the PKGBUILD to the upstream commit (ci/pin.sh), build it in an Arch
+#            container, check the package file name, write SHA256SUMS.
+#   release  (publish only) create the GitHub release with the package and SHA256SUMS.
+#   report   (publish only) on a failed check, build or release: open an issue for this
+#            channel and upstream tag, or comment on the open one.
+#
+# Resources (public repo runner: 4 vCPU, 16 GB RAM, small free disk, 6 h job limit): the
+# build peaks at ~2 GB per compiler job, so ci/build-in-container.sh derives the job count
+# from free memory (-j4 here). The host frees disk (preinstalled toolchains) and adds swap
+# as a safety net for the large final links. A cold build takes about 2 h 40 min.
+#
+# ccache: restored and saved with actions/cache. Only runs on main save, so every run
+# (scheduled, dispatched, either channel) can restore what main saved; the newest matching
+# cache wins. The upstream git source (~1 GB) is cloned fresh each run: faster than the
+# cache restore would be worth, and it keeps the 10 GB repository cache quota for ccache.
+name: build-channel
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      pkgname:
+        type: string
+        required: true
+      upstream_tag:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      pkgver:
+        type: string
+        required: true
+      pkgrel:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        required: true
+      arch_image:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  PKGFILE: ${{ inputs.pkgname }}-${{ inputs.pkgver }}-${{ inputs.pkgrel }}-x86_64.pkg.tar.zst
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      state: ${{ steps.state.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is ${{ inputs.release_tag }} already released?
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          state=$(bash ci/release-state.sh "$TAG" "$PKGFILE")
+          echo "state=$state" | tee -a "$GITHUB_OUTPUT"
+          if [ "$state" = published ]; then
+            echo "::notice::$TAG is already released, nothing to build"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.state == 'none'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    env:
+      ARCH_IMAGE: ${{ inputs.arch_image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pin the PKGBUILD to ${{ inputs.upstream_tag }}
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          COMMIT: ${{ inputs.commit }}
+          PKGVER: ${{ inputs.pkgver }}
+        run: |
+          bash ci/pin.sh "$CHANNEL" "$UPSTREAM_TAG" "$COMMIT" "$PKGVER"
+          git diff PKGBUILD
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift /usr/local/julia*
+          docker image prune --all --force >/dev/null
+          df -h /
+
+      - name: Add swap
+        run: |
+          sudo fallocate -l 10G /swap-build
+          sudo chmod 600 /swap-build
+          sudo mkswap /swap-build >/dev/null
+          sudo swapon /swap-build
+          free -h
+          df -h /
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/arch-cache/ccache
+          key: ccache-${{ inputs.commit }}-${{ hashFiles('PKGBUILD', '*.patch') }}-${{ github.run_id }}-${{ inputs.channel }}
+          restore-keys: |
+            ccache-${{ inputs.commit }}-${{ hashFiles('PKGBUILD', '*.patch') }}-
+            ccache-${{ inputs.commit }}-
+            ccache-
+
+      - name: Build
+        id: build
+        # Below the job limit, so the cache of an unfinished build is still saved.
+        timeout-minutes: 320
+        run: |
+          mkdir -p ~/arch-cache/ccache "$RUNNER_TEMP/out"
+          # Peak memory use (RAM + swap) for the log; the job count is set from free RAM.
+          ( peak=0; while sleep 30; do
+              used=$(free -m | awk '/^Mem:/{m=$3} /^Swap:/{s=$3} END{print m+s}')
+              [ "$used" -gt "$peak" ] && peak=$used && echo "$peak" > "$RUNNER_TEMP/peak-mib"
+            done ) >/dev/null 2>&1 &
+          sampler=$!
+          rc=0
+          # The log is kept for the failure issue (ci/failure-excerpt.sh).
+          docker run --rm --name build \
+            -v "$PWD:/work/pkg" -v "$HOME/arch-cache:/cache" -v "$RUNNER_TEMP/out:/out" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            "$ARCH_IMAGE" bash /work/pkg/ci/build-in-container.sh 2>&1 |
+            tee "$RUNNER_TEMP/build.log" || rc=$?
+          kill "$sampler"
+          echo "peak memory (RAM + swap): $(cat "$RUNNER_TEMP/peak-mib" 2>/dev/null || echo '?') MiB"
+          free -h
+          df -h /
+          exit $rc
+
+      # A timed-out step leaves the container running; stop it before the cache is saved.
+      - name: Stop the build container
+        if: always()
+        run: docker rm --force build >/dev/null 2>&1 || true
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome != 'skipped'
+        with:
+          path: ~/arch-cache/ccache
+          key: ccache-${{ inputs.commit }}-${{ hashFiles('PKGBUILD', '*.patch') }}-${{ github.run_id }}-${{ inputs.channel }}
+
+      - name: Check the package and write SHA256SUMS
+        run: |
+          shopt -s nullglob
+          cd "$RUNNER_TEMP/out"
+          files=(*.pkg.tar.zst)
+          # Exactly the planned file: pkgver() on the pinned commit must give the pkgver
+          # that plan derived from the tag, or the release tag would not match the package.
+          if [ ${#files[@]} -ne 1 ] || [ "${files[0]}" != "$PKGFILE" ]; then
+            echo "::error::expected exactly $PKGFILE, found ${#files[@]}: ${files[*]}"
+            exit 1
+          fi
+          echo "built $PKGFILE ($(du -h "$PKGFILE" | cut -f1))"
+          sha256sum "$PKGFILE" > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.pkgname }}-x86_64
+          path: |
+            ${{ runner.temp }}/out/*.pkg.tar.zst
+            ${{ runner.temp }}/out/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Log excerpt for the failure issue
+        if: failure()
+        run: bash ci/failure-excerpt.sh "$RUNNER_TEMP/build.log" > "$RUNNER_TEMP/excerpt.md"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failure-${{ inputs.channel }}
+          path: ${{ runner.temp }}/excerpt.md
+          retention-days: 30
+
+  release:
+    needs: build
+    if: inputs.publish && needs.build.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.pkgname }}-x86_64
+          path: ${{ runner.temp }}/dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          PKGNAME: ${{ inputs.pkgname }}
+          PKGVER: ${{ inputs.pkgver }}
+          PKGREL: ${{ inputs.pkgrel }}
+          TAG: ${{ inputs.release_tag }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          COMMIT: ${{ inputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Checked again: another run may have published it while this one was building.
+          state=$(bash ci/release-state.sh "$TAG" "$PKGFILE")
+          if [ "$state" != none ]; then
+            echo "::notice::$TAG was released meanwhile, nothing to do"
+            exit 0
+          fi
+          dist="$RUNNER_TEMP/dist"
+          (cd "$dist" && ls -l && sha256sum -c SHA256SUMS)
+          test "$(find "$dist" -type f | wc -l)" -eq 2
+          if [ "$CHANNEL" = beta ]; then
+            kind="upstream **pre-release**"
+            flags=(--prerelease --latest=false)
+            extra="This is the beta channel. \`$PKGNAME\` provides and conflicts with \`bambu-studio\`: pacman offers to replace one with the other."
+          else
+            kind="upstream release"
+            flags=(--latest)
+            extra=""
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          $PKGNAME $PKGVER-$PKGREL for Arch Linux (x86_64).
+
+          - Upstream: [$UPSTREAM_TAG](https://github.com/bambulab/BambuStudio/releases/tag/$UPSTREAM_TAG) ($kind)
+          - Upstream commit: [\`$COMMIT\`](https://github.com/bambulab/BambuStudio/commit/$COMMIT)
+          - Packaging: [\`${GITHUB_SHA:0:12}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA) (PKGBUILD and the patches listed in the README)
+
+          $extra
+
+          Install:
+
+              sha256sum -c SHA256SUMS
+              sudo pacman -U $PKGFILE
+
+          Built by $RUN_URL
+          EOF
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$PKGNAME $PKGVER-$PKGREL" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}" \
+            "$dist/$PKGFILE" "$dist/SHA256SUMS"
+
+  report:
+    needs: [check, build, release]
+    if: >-
+      always() && inputs.publish &&
+      (needs.check.result == 'failure' || needs.build.result == 'failure' ||
+       needs.release.result == 'failure')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build.result == 'failure'
+        continue-on-error: true
+        with:
+          name: failure-${{ inputs.channel }}
+          path: ${{ runner.temp }}/failure
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          COMMIT: ${{ inputs.commit }}
+          FAILED: ${{ needs.check.result == 'failure' && 'check' || needs.build.result == 'failure' && 'build' || 'release' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bash ci/report-failure.sh "$CHANNEL" "$UPSTREAM_TAG" "$COMMIT" "$FAILED" \
+            "$RUNNER_TEMP/failure/excerpt.md"

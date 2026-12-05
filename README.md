@@ -1,16 +1,29 @@
 # bambu-studio-pkg
 
-An Arch Linux package of [BambuStudio](https://github.com/bambulab/BambuStudio), the slicer
-for Bambu Lab printers, built from a pinned upstream release tag with a few crash fixes that
-upstream has not released yet. GitHub Actions builds it in an Arch Linux container and
-publishes each tagged build as a GitHub release.
+Arch Linux packages of [BambuStudio](https://github.com/bambulab/BambuStudio), the slicer for
+Bambu Lab printers, with a few crash fixes that upstream has not released yet. GitHub Actions
+watches the upstream releases, builds each new one in an Arch Linux container and publishes
+it as a GitHub release.
 
 This is an unofficial package. It is not made or endorsed by Bambu Lab.
+
+## Channels
+
+| Package             | Built from                                                                 | Published as                             |
+| ------------------- | -------------------------------------------------------------------------- | ---------------------------------------- |
+| `bambu-studio`      | the latest upstream release                                                | a normal GitHub release, marked latest   |
+| `bambu-studio-beta` | the newest upstream pre-release, only while its version is above stable    | a GitHub pre-release                     |
+
+`bambu-studio-beta` installs the same files and `provides`/`conflicts` `bambu-studio`, so
+pacman replaces one with the other. When a stable release overtakes the beta, no further
+beta is built until upstream publishes a newer pre-release; switch back by installing the
+stable package.
 
 ## Install
 
 Download the `.pkg.tar.zst` and `SHA256SUMS` from the
-[latest release](https://github.com/nofuturekid/bambu-studio-pkg/releases/latest), then:
+[latest release](https://github.com/nofuturekid/bambu-studio-pkg/releases/latest) (or the
+newest pre-release for the beta), then:
 
 ```sh
 sha256sum -c SHA256SUMS
@@ -24,10 +37,20 @@ entry and icons. Updates are not automatic: install the next release the same wa
 LAN discovery, camera) is not part of this package. As with every BambuStudio build, the app
 offers to download it from Bambu Lab on first start, into `~/.config/BambuStudio/plugins`.
 
-## What the package changes
+## Release contract
 
-Built from the tag pinned as `_tag` in the [PKGBUILD](PKGBUILD) (currently `v02.09.02.62`).
-`pkgver()` derives the version from `git describe`, e.g. `2.9.2.62.r0.g23a33758`.
+Tools that mirror these releases rely on this; it does not change:
+
+- Release tag: exactly `v<pkgver>-<pkgrel>`, e.g. `v2.9.2.62.r0.g23a33758-2`.
+- Assets: exactly one `<pkgname>-<pkgver>-<pkgrel>-x86_64.pkg.tar.zst` and `SHA256SUMS`.
+- Stable releases are normal releases (marked latest), beta releases are pre-releases.
+- The release notes name the upstream tag and the exact upstream commit that was built.
+
+`pkgver` comes from `git describe` on the upstream commit (`v02.09.02.62` at commit
+`23a33758…` gives `2.9.2.62.r0.g23a33758`); `pkgrel` comes from the [PKGBUILD](PKGBUILD) on
+`main`.
+
+## What the package changes
 
 Crash fixes from open upstream pull requests, each dropped once a release contains it:
 
@@ -51,13 +74,15 @@ Build fixes:
 Other deviations from the [AUR package](https://aur.archlinux.org/packages/bambu-studio),
 which this PKGBUILD started from:
 
-- Git source pinned to a tag instead of a tarball; no checksum churn on updates.
+- Git source pinned to a commit instead of a tarball; no checksum churn on updates.
 - `-DBBL_INTERNAL_TESTING=0`: upstream defaults it to 1, which moves all settings to
   `~/.config/BambuStudioInternal`, so profiles and login seem gone on first start.
 - `-fmacro-prefix-map` and an `$ORIGIN` RPATH for the bundled libraries, so the binaries do
   not point into the build tree.
 - `options=(!lto !debug strip)`: the bundled ffmpeg does not build with LTO, and the debug
   package would be 1.4 GB. For crash analysis, enable `debug` and build locally.
+
+The reasons and history behind each of these are in [docs/build-notes.md](docs/build-notes.md).
 
 ## Known issue
 
@@ -68,32 +93,56 @@ plugin closes file descriptor 8. Starting it with fd 8 taken avoids it:
 
 ## Building
 
-[`.github/workflows/build.yml`](.github/workflows/build.yml):
+[`.github/workflows/build.yml`](.github/workflows/build.yml) and
+[`build-channel.yml`](.github/workflows/build-channel.yml):
 
-- **Pull requests** run `verify` (namcap, fetch the pinned tag, apply the patches, run
-  `pkgver()`; no compile) and `required`, the check the `main` ruleset requires.
-- **Run workflow** (workflow_dispatch) builds the package and uploads it as a workflow
-  artifact. Nothing is published.
-- **A tag `v<pkgver>-<pkgrel>`** (e.g. `v2.9.2.62.r0.g23a33758-2`) builds and publishes a
-  release with the package and `SHA256SUMS`. The run fails if the tag does not match the
-  PKGBUILD and the built package.
+- **Every 6 hours** (and on **Run workflow**) `plan` ([`ci/plan.sh`](ci/plan.sh)) reads the
+  upstream releases, picks the stable and, if newer, the beta release, and resolves each tag
+  to its commit. Per channel, `check` looks for the release tag; if it exists, the channel
+  is done. Otherwise `build` pins its own copy of the PKGBUILD to that commit
+  ([`ci/pin.sh`](ci/pin.sh); nothing is committed), builds it and checks that the package
+  file name is exactly the planned one, and `release` publishes it.
+- **Failures** (a patch does not apply, the build fails, the release tag is taken) open an
+  issue titled `Build failed: <channel> <upstream tag>` with the failing stage, a log excerpt
+  and the run link; a repeat failure comments on the open issue. Nothing is closed or fixed
+  automatically, and the next scheduled run tries again.
+- **Pull requests** run `verify` (namcap, fetch the commit pinned in the PKGBUILD, apply the
+  patches, run `pkgver()`, check the stable and beta rewrites of `ci/pin.sh`; no compile)
+  and `required`, the check the `main` ruleset requires.
+- **Run workflow** off `main`, or with `dry_run`, builds and uploads the package as a
+  workflow artifact; nothing is published and no issue is opened.
+- Pushing a tag builds nothing: release tags are created by the workflow.
 
-The build runs as an unprivileged user in an Arch Linux container (image pinned by digest).
-On the 4 vCPU / 16 GB runner the job count comes from free memory (about 2 GB per compiler
-job, so `-j4`), with extra swap as a safety net for the final links. ccache is kept between
-runs with `actions/cache`; caches saved on `main` are what tag builds start from, so after
-changing `_tag` or a patch, run the workflow on `main` once before tagging.
+One build per channel runs at a time; stable and beta run in parallel. The build runs as an
+unprivileged user in an Arch Linux container (image pinned by digest). On the 4 vCPU / 16 GB
+runner the job count comes from free memory (about 2 GB per compiler job, so `-j4`), with
+extra swap as a safety net for the final links; a cold build takes about 2 h 40 min. ccache
+is kept between runs with `actions/cache`: runs on `main` save it, every run restores the
+newest one.
 
-To release: bump `_tag` (and reset `pkgrel=1`) or raise `pkgrel`, set the `pkgver` line to
-what `pkgver()` prints (the `verify` check fails otherwise), merge, then push the tag.
+### Maintaining the package
 
-Local build:
+- **A patch stops applying on a new upstream release:** refresh it (or drop it if upstream
+  merged the fix) in a pull request, and move the pin in the PKGBUILD to that release in the
+  same pull request so `verify` tests it: `_tag`, `_commit` (the commit the tag resolves to,
+  `gh api repos/bambulab/BambuStudio/commits/<tag> --jq .sha`) and the `pkgver` line (what
+  `pkgver()` prints; `verify` fails otherwise). After the merge the next scheduled run builds
+  it.
+- **Rebuild a version that is already released** (a patch change, a new dependency):
+  raise `pkgrel`. The next scheduled run publishes `v<pkgver>-<pkgrel+1>` for every
+  channel. `pkgrel` applies to both channels and stays as it is when upstream moves. Never
+  lower it: that would publish already released versions again under a lower release number.
+- **GitHub turns off schedules** in public repositories after 60 days without repository
+  activity; re-enable the `build` workflow in the Actions tab if that happens.
+
+Local build (the pin in the PKGBUILD):
 
 ```sh
 MAKEFLAGS=-j4 CMAKE_BUILD_PARALLEL_LEVEL=4 makepkg -s
 ```
 
-Budget about 2 GB of RAM per job and ~15 GB of disk for the build tree.
+Budget about 2 GB of RAM per job and ~15 GB of disk for the build tree. After an interrupted
+build, `makepkg -e` resumes on the existing tree without re-extracting.
 
 ## License
 
