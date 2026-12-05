@@ -17,6 +17,8 @@
 #
 # Dispatch (testing): channel, tag, dry_run. A dry run, and every run off main, stops after
 # the gate: nothing lands, no issue is touched, the port branch is deleted again.
+name: auto-port
+
 on:
   # Reacts only to finished runs of our own build workflow and checks out the default
   # branch, never the triggering run's code or artifacts.

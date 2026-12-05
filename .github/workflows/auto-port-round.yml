@@ -14,6 +14,8 @@
 #
 # Round 2 is the single fix round: the porter starts from round 1's head and gets its
 # gate build log, gate reasons and review findings once.
+name: auto-port-round
+
 on:
   workflow_call:
     inputs:
