@@ -6,11 +6,11 @@
 # instead: ci/pin.sh rewrites _tag, _commit, pkgver (and pkgname and pkgrel for the beta
 # channel) in its own checkout at build time. When moving the pin by hand, set _commit to the
 # commit the tag resolves to and the pkgver line to what pkgver() prints.
-_tag=v02.09.02.62
-_commit=23a33758933e712c6041e1f8f135f7d6b50004aa
+_tag=v02.09.02.65
+_commit=7aff212e8ab491fb29065973e65de5e5fe0918b8
 
 pkgname=bambu-studio
-pkgver=2.9.2.62.r0.g23a33758
+pkgver=2.9.2.65.r0.g7aff212e
 pkgrel=2
 pkgdesc="PC Software for BambuLab and other 3D printers"
 arch=('x86_64')
@@ -39,7 +39,6 @@ source=(
 	'0003-PR12518-filament-map-out-of-bounds-writes.patch'
 	'0004-PR12750-object-list-delete-after-plate-move.patch'
 	'0005-PR12472-object-list-use-after-free-on-gtk.patch'
-	'0006-PR12938-dbus-instance-check-object-path.patch'
 	'0007-PR12303-five-gui-crash-fixes-from-orcaslicer.patch'
 	'0008-deps-Boost-locale-source-group-cmake-4.5.patch'
 )
@@ -51,7 +50,6 @@ sha256sums=('SKIP'
             '818c82711bdca013281a37550d9a94833bd72f372f13ebc2ee5a94ead44218c5'
             '4dcbe0dded2a9a611f343836699253039d6cf79b55dc217a847077f6f7d9652c'
             'bc8f6b492b7ca2fe27a01bf5fc742acad59cd116bd9e73dfe48ad841a42c9241'
-            '7058f8ecfde89769267c70d08860b0e2cc573e5f8322bd18247cc074f26e4c25'
             '8171c3a7755267b5c83d386ecbbefb02ea8f8070db4d7ff9a749f8f900aea4c1'
             '6c7be3541842c4862c4625b035680480dab93dc33e19b1cad0748dd9b6bd72a3')
 
@@ -87,7 +85,7 @@ prepare() {
 	#      2026-11-30, after v02.09.02.62: drop with the next tag),
 	# 0007 #12303 five GUI crash fixes ported from OrcaSlicer.
 	local p
-	for p in 0003-PR12518-filament-map-out-of-bounds-writes.patch 0004-PR12750-object-list-delete-after-plate-move.patch 0005-PR12472-object-list-use-after-free-on-gtk.patch 0006-PR12938-dbus-instance-check-object-path.patch 0007-PR12303-five-gui-crash-fixes-from-orcaslicer.patch; do
+	for p in 0003-PR12518-filament-map-out-of-bounds-writes.patch 0004-PR12750-object-list-delete-after-plate-move.patch 0005-PR12472-object-list-use-after-free-on-gtk.patch 0007-PR12303-five-gui-crash-fixes-from-orcaslicer.patch; do
 		patch -Np1 < "$srcdir/$p"
 	done
 	mkdir -p "$srcdir"/BambuStudio_deps "$srcdir"/BambuStudio/{build,deps/build}
