@@ -66,6 +66,9 @@ on:
       arch_image:
         type: string
         required: true
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
     outputs:
       head:
         value: ${{ jobs.summary.outputs.head }}
@@ -84,7 +87,7 @@ env:
   ROUND: ${{ inputs.round }}
 
 jobs:
-  # The porter. This job can sign in to the Claude API, so Claude gets no shell and no
+  # The porter. This job holds CLAUDE_CODE_OAUTH_TOKEN, so Claude gets no shell and no
   # network tool, and nothing from upstream or the patches runs here: no build. Claude has
   # the file tools (edits only in the upstream clone and the PR text) and the MCP tools of
   # ci/port/port_mcp.py, a fixed set of git operations with checked arguments, which runs
@@ -94,7 +97,6 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-      id-token: write # Claude API sign-in (workload identity federation)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,10 +152,7 @@ jobs:
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
-          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          anthropic_workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           prompt: |
             You port the patch series of nofuturekid/bambu-studio-pkg (an Arch Linux package of
@@ -333,7 +332,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-      id-token: write # Claude API sign-in (workload identity federation)
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
     steps:
@@ -381,10 +379,7 @@ jobs:
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
-          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          anthropic_workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           prompt: |
             You are the independent reviewer of an automated port of the patch series of
