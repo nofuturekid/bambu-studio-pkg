@@ -152,16 +152,17 @@ When a channel build fails because upstream broke the patches,
    closes: **one attempt per upstream tag**, also after a landed port (a later failure of
    the same tag is left to a human). When stable and beta fail on the same tag, one port
    serves both issues.
-2. **Port** (Claude Code, [claude-code-action](https://github.com/anthropics/claude-code-action)
+2. **Port** (Claude through the Agent SDK, [claude-workflows](https://github.com/nofuturekid/claude-workflows)
    pinned by SHA, Opus): applies the series in `prepare()` order onto the tag with
    `git am --3way` ([`ci/port/rebase-series.sh`](ci/port/rebase-series.sh)), resolves
    conflicts, fixes compile errors the patches cause (it gets the failure excerpt), drops a
    patch only when upstream contains it, and writes the series back
    ([`ci/port/export-series.sh`](ci/port/export-series.sh): an unchanged patch file stays byte
-   for byte). It has a read-only token and only the `CLAUDE_CODE_OAUTH_TOKEN` secret, no
-   shell, no web tools, edits only in the upstream clone, and reaches git only through the
+   for byte). It has a read-only token, no secret (it signs in to the
+   Claude API through workload identity federation; the ids are the repository variables
+   `ANTHROPIC_*`), no shell, no web tools, edits only in the upstream clone, and reaches git only through the
    checked operations of [`ci/port/port_mcp.py`](ci/port/port_mcp.py), run from a read-only
-   copy of the base commit. Nothing is built where the token is.
+   copy of the base commit. Nothing is built in this job.
 3. **Publish** (no Claude): takes only the series' patch files, derives the PKGBUILD
    ([`ci/auto-port/pkgbuild.py`](ci/auto-port/pkgbuild.py): pin moved to the tag (always
    with `ci/pin.sh stable`, also for a beta-only port, so `main` may then pin a pre-release

@@ -66,9 +66,6 @@ on:
       arch_image:
         type: string
         required: true
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN:
-        required: true
     outputs:
       head:
         value: ${{ jobs.summary.outputs.head }}
@@ -87,7 +84,7 @@ env:
   ROUND: ${{ inputs.round }}
 
 jobs:
-  # The porter. This job holds CLAUDE_CODE_OAUTH_TOKEN, so Claude gets no shell and no
+  # The porter. This job can sign in to the Claude API, so Claude gets no shell and no
   # network tool, and nothing from upstream or the patches runs here: no build. Claude has
   # the file tools (edits only in the upstream clone and the PR text) and the MCP tools of
   # ci/port/port_mcp.py, a fixed set of git operations with checked arguments, which runs
@@ -97,6 +94,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      id-token: write # Claude API sign-in (workload identity federation)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,13 +145,13 @@ jobs:
             echo "Symlinks in the workspace, refusing to start Claude: $links" >&2
             exit 1
           fi
-      - uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
+      - uses: nofuturekid/claude-workflows/claude@afb86669b3ce38828da479722bff0f21333bc0aa # main
         id: claude
-        env:
-          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ github.token }}
+          federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
           prompt: |
             You port the patch series of nofuturekid/bambu-studio-pkg (an Arch Linux package of
             Bambu Studio) onto upstream bambulab/BambuStudio ${{ inputs.tag }}. The series on main is
@@ -214,19 +212,19 @@ jobs:
               checksums). If a change outside the patch files seems necessary, stop and report status
               "failed" with the reason.
             - Finish with status "ported" only if steps 1-4 succeeded; otherwise "failed".
-          # dontAsk: anything not allowed below is denied. No Bash, no web tools, none of the
-          # action's GitHub MCP tools. The denials repeat that reads stay out of places holding
+          # dontAsk: anything not allowed below is denied. No Bash, no web tools, no GitHub token. The denials repeat that reads stay out of places holding
           # runner credentials, the process environment and .git. The MCP server starts with an
           # empty environment (env -i).
-          claude_args: |
-            --model opus
-            --max-turns 200
-            --permission-mode dontAsk
-            --tools "Read,Glob,Grep,Edit,Write"
-            --mcp-config '{"mcpServers":{"port":{"command":"env","args":["-i","PATH=/usr/bin:/bin","python3","-I","${{ runner.temp }}/trusted/ci/port/port_mcp.py","port","${{ inputs.tag }}","${{ github.workspace }}/_port/upstream","${{ github.workspace }}"]}}}'
-            --allowedTools "Edit(/_port/upstream/**),Write(/_port/upstream/**),Write(/_port/pr-body.md),Edit(/_port/pr-body.md),mcp__port"
-            --disallowedTools "Bash,WebFetch,WebSearch,NotebookEdit,Edit(**/.git/**),Write(**/.git/**),Read(//proc/**),Read(//sys/**),Read(//tmp/**),Read(//etc/**),Read(//home/runner/work/_temp/**),Read(//home/runner/work/_actions/**),Read(~/.*),Read(~/.*/**),Read(/.git/**),Read(**/.git/**),Read(//home/runner/actions-runner/**),Read(//opt/**),Read(//var/**),Read(//run/**),mcp__github,mcp__github_ci,mcp__github_comment,mcp__github_file_ops,mcp__github_inline_comment"
-            --json-schema '{"type":"object","properties":{"status":{"type":"string","enum":["ported","failed"]},"summary":{"type":"string"}},"required":["status","summary"],"additionalProperties":false}'
+          max_turns: "200"
+          tools: Read,Glob,Grep,Edit,Write
+          allowed_tools: |
+            Edit(/_port/upstream/**)
+            Write(/_port/upstream/**)
+            Write(/_port/pr-body.md)
+            Edit(/_port/pr-body.md)
+            mcp__port
+          mcp_servers: '{"port":{"command":"env","args":["-i","PATH=/usr/bin:/bin","python3","-I","${{ runner.temp }}/trusted/ci/port/port_mcp.py","port","${{ inputs.tag }}","${{ github.workspace }}/_port/upstream","${{ github.workspace }}"]}}'
+          json_schema: '{"type":"object","properties":{"status":{"type":"string","enum":["ported","failed"]},"summary":{"type":"string"}},"required":["status","summary"],"additionalProperties":false}'
       - name: Collect the porter's output
         env:
           OUT: ${{ steps.claude.outputs.structured_output }}
@@ -332,6 +330,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      id-token: write # Claude API sign-in (workload identity federation)
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
     steps:
@@ -374,13 +373,13 @@ jobs:
             echo "Symlinks in the workspace, refusing to start Claude: $links" >&2
             exit 1
           fi
-      - uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
+      - uses: nofuturekid/claude-workflows/claude@afb86669b3ce38828da479722bff0f21333bc0aa # main
         id: claude
-        env:
-          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ github.token }}
+          federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
           prompt: |
             You are the independent reviewer of an automated port of the patch series of
             nofuturekid/bambu-studio-pkg (an Arch Linux package of Bambu Studio, the slicer for Bambu Lab
@@ -426,15 +425,15 @@ jobs:
 
             Findings are short, concrete sentences with file and line where possible. The summary says
             what you checked. Do not post anything; only answer.
-          claude_args: |
-            --model opus
-            --max-turns 120
-            --permission-mode dontAsk
-            --tools "Read,Glob,Grep"
-            --mcp-config '{"mcpServers":{"port":{"command":"env","args":["-i","PATH=/usr/bin:/bin","python3","-I","${{ github.workspace }}/ci/port/port_mcp.py","review","${{ github.workspace }}/_review/upstream"]}}}'
-            --allowedTools "mcp__port"
-            --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Read(//proc/**),Read(//sys/**),Read(//tmp/**),Read(//etc/**),Read(//home/runner/work/_temp/**),Read(//home/runner/work/_actions/**),Read(~/.*),Read(~/.*/**),Read(/.git/**),Read(**/.git/**),Read(//home/runner/actions-runner/**),Read(//opt/**),Read(//var/**),Read(//run/**),mcp__github,mcp__github_ci,mcp__github_comment,mcp__github_file_ops,mcp__github_inline_comment"
-            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["MERGE","REJECT"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"string"}}},"required":["verdict","summary","findings"],"additionalProperties":false}'
+          max_turns: "120"
+          tools: Read,Glob,Grep
+          allowed_tools: |
+            mcp__port
+          disallowed_tools: |
+            Edit
+            Write
+          mcp_servers: '{"port":{"command":"env","args":["-i","PATH=/usr/bin:/bin","python3","-I","${{ github.workspace }}/ci/port/port_mcp.py","review","${{ github.workspace }}/_review/upstream"]}}'
+          json_schema: '{"type":"object","properties":{"verdict":{"type":"string","enum":["MERGE","REJECT"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"string"}}},"required":["verdict","summary","findings"],"additionalProperties":false}'
       - name: Verdict
         id: verdict
         if: always()
