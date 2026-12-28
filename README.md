@@ -202,8 +202,8 @@ a CMake flag) or that no patch causes is left to a human, as is a failure of the
 test or the release. A dropped patch leaves stale mentions in comments of the PKGBUILD and
 in this README; tidy them by hand. The gate build runs upstream code, so a hostile upstream
 release could fake its own result; the independent review is what judges the patches.
-Both Claude jobs read the upstream tree, and Claude Code also loads `CLAUDE.md` files it
-finds there: upstream text can try to steer them (prompt injection). The hard gates (patch
+Both Claude jobs read the upstream tree: upstream text can try to steer them (prompt
+injection). The hard gates (patch
 files only, derived PKGBUILD, gate build from the base commit) bound what that can change,
 but not what a patch does. Text the Claude jobs write (pull request body, findings) is
 public. Landing needs `main` unchanged from the start of the run to the merge (1-3 h); if
