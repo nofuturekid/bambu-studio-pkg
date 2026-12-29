@@ -11,7 +11,7 @@ _commit=7aff212e8ab491fb29065973e65de5e5fe0918b8
 
 pkgname=bambu-studio
 pkgver=2.9.2.65.r0.g7aff212e
-pkgrel=2
+pkgrel=3
 pkgdesc="PC Software for BambuLab and other 3D printers"
 arch=('x86_64')
 url="https://github.com/bambulab/BambuStudio"
@@ -41,6 +41,15 @@ source=(
 	'0005-PR12472-object-list-use-after-free-on-gtk.patch'
 	'0007-PR12303-five-gui-crash-fixes-from-orcaslicer.patch'
 	'0008-deps-Boost-locale-source-group-cmake-4.5.patch'
+	'0009-PR13422-single-instance-add-3mf.patch'
+	'0010-PR12506-dropdown-close-before-selection.patch'
+	'0011-PR13515-change-filament-instance-crash.patch'
+	'0012-PR12358-skip-objects-bed-texture.patch'
+	'0013-PR12876-floating-shells-use-after-free.patch'
+	'0014-PR13678-keep-focus-on-3d-view.patch'
+	'0015-PR12754-load-canvases-once-initialized.patch'
+	'0016-PR12755-drags-started-in-canvas.patch'
+	'0017-PR11821-native-wayland-opt-in.patch'
 )
 # The commit hash pins the upstream source; the local files have real checksums.
 sha256sums=('SKIP'
@@ -51,7 +60,16 @@ sha256sums=('SKIP'
             '4dcbe0dded2a9a611f343836699253039d6cf79b55dc217a847077f6f7d9652c'
             'bc8f6b492b7ca2fe27a01bf5fc742acad59cd116bd9e73dfe48ad841a42c9241'
             '8171c3a7755267b5c83d386ecbbefb02ea8f8070db4d7ff9a749f8f900aea4c1'
-            '6c7be3541842c4862c4625b035680480dab93dc33e19b1cad0748dd9b6bd72a3')
+            '6c7be3541842c4862c4625b035680480dab93dc33e19b1cad0748dd9b6bd72a3'
+            '2829a76cc7e386276db15c00ee13452d3aa1fb6ed7fb5cdf617974497c4b680c'
+            '8e147ab4d652b23fe2bd0ef0f83e770130c277e03bef8cdc3fa34071e64708e0'
+            '56c4dd5fd42d372f285a4a9c5503ec78638aba2eb66634d4ab649b157c849ccb'
+            '128048c5696e62549801d8d562c7c51c134b75af25dd6cfb614dac6c25c8e3ae'
+            'ca3002986bf2ee4bff579912795bc8aa7045ae61ef6e8117d161aff0886e74b2'
+            '2e3fbd8a6d8a0cf531bc245299b3abd6074bf69ba11a36b7384c2c01ab376cb8'
+            '0d49abebb7917949f1a3c18983b1e12216c06a39a120ae79fbe4ed642528b7cc'
+            'cc31de5d5f53f45dbe3c28a9db9b03f9b1f833dc28c234f06e09c2cfc8d49a3a'
+            '18d565859811e38188b6e64b989a649edf99c5b35136cab95142528e13c641b8')
 
 pkgver() {
 	cd "$srcdir/BambuStudio"
@@ -83,9 +101,18 @@ prepare() {
 	# 0005 #12472 use-after-free in the object list on GTK (Arrange),
 	# 0006 #12938 invalid D-Bus object path, second instance SIGABRT (merged upstream
 	#      2026-11-30, after v02.09.02.62: drop with the next tag),
-	# 0007 #12303 five GUI crash fixes ported from OrcaSlicer.
+	# 0007 #12303 five GUI crash fixes ported from OrcaSlicer,
+	# 0009 #13422 a 3MF sent to a running instance is added, not opened over the project,
+	# 0010 #12506 dropdown stays open over a dialog and keeps the pointer grab,
+	# 0011 #13515 crash changing the filament of selected instances,
+	# 0012 #12358 Skip Objects without the bed image on the first open,
+	# 0013 #12876 use-after-free in floating vertical shells (G-code varies between runs),
+	# 0014 #13678 3D view loses the keyboard focus after selecting an object,
+	# 0015 #12754 load the 3D canvases only once initialized (needed by 0017),
+	# 0016 #12755 only drags started in the 3D view rotate or pan it,
+	# 0017 #11821 native Wayland, opt-in in Preferences (wxWidgets with EGL, pinned).
 	local p
-	for p in 0003-PR12518-filament-map-out-of-bounds-writes.patch 0004-PR12750-object-list-delete-after-plate-move.patch 0005-PR12472-object-list-use-after-free-on-gtk.patch 0007-PR12303-five-gui-crash-fixes-from-orcaslicer.patch; do
+	for p in 0003-PR12518-filament-map-out-of-bounds-writes.patch 0004-PR12750-object-list-delete-after-plate-move.patch 0005-PR12472-object-list-use-after-free-on-gtk.patch 0007-PR12303-five-gui-crash-fixes-from-orcaslicer.patch 0009-PR13422-single-instance-add-3mf.patch 0010-PR12506-dropdown-close-before-selection.patch 0011-PR13515-change-filament-instance-crash.patch 0012-PR12358-skip-objects-bed-texture.patch 0013-PR12876-floating-shells-use-after-free.patch 0014-PR13678-keep-focus-on-3d-view.patch 0015-PR12754-load-canvases-once-initialized.patch 0016-PR12755-drags-started-in-canvas.patch 0017-PR11821-native-wayland-opt-in.patch; do
 		patch -Np1 < "$srcdir/$p"
 	done
 	mkdir -p "$srcdir"/BambuStudio_deps "$srcdir"/BambuStudio/{build,deps/build}

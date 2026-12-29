@@ -1,0 +1,56 @@
+Upstream PR https://github.com/bambulab/BambuStudio/pull/12755 (open, not in v02.09.02.65); diff as of 2026-12-29.
+
+diff --git a/src/slic3r/GUI/GLCanvas3D.cpp b/src/slic3r/GUI/GLCanvas3D.cpp
+index bba8a7bdc..c80fb21c7 100644
+--- a/src/slic3r/GUI/GLCanvas3D.cpp
++++ b/src/slic3r/GUI/GLCanvas3D.cpp
+@@ -5773,6 +5773,15 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
+     if (!m_initialized || !_set_current(true))
+         return;
+ 
++    if (evt.LeftDown() || evt.LeftDClick())
++        m_mouse.left_down_in_canvas = true;
++    else if (evt.LeftUp())
++        m_mouse.left_down_in_canvas = false;
++    if (evt.MiddleDown() || evt.MiddleDClick() || evt.RightDown() || evt.RightDClick())
++        m_mouse.pan_down_in_canvas = true;
++    else if ((evt.MiddleUp() || evt.RightUp()) && !evt.MiddleIsDown() && !evt.RightIsDown())
++        m_mouse.pan_down_in_canvas = false;
++
+ #if defined(__WXOSX__)
+     // macOS: keep the canvas redrawing during interaction even if wxEVT_IDLE is
+     // currently starved by a busy WKWebView tab (no-op elsewhere).
+@@ -6215,7 +6224,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
+             }
+         }
+         // do not process the dragging if the left mouse was set down in another canvas
+-        else if (evt.LeftIsDown()) {
++        else if (evt.LeftIsDown() && m_mouse.left_down_in_canvas) {
+             // if dragging over blank area with left button, rotate
+             if ((any_gizmo_active || m_hover_volume_idxs.empty()) && m_mouse.is_start_position_3D_defined()) {
+                 const double rad_per_px = get_rotate_rad_per_px(get_window_pixel_scale(get_scale()));
+@@ -6274,7 +6283,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
+             m_mouse.drag.start_position_3D = Vec3d((double)pos(0), (double)pos(1), 0.0);
+             m_mouse.drag.move_start_threshold_position_2D = pos;
+         }
+-        else if (evt.MiddleIsDown() || evt.RightIsDown()) {
++        else if ((evt.MiddleIsDown() || evt.RightIsDown()) && m_mouse.pan_down_in_canvas) {
+             // If dragging over blank area with right button, pan.
+             if (m_mouse.is_start_position_2D_defined()) {
+                 // get point in model space at Z = 0
+diff --git a/src/slic3r/GUI/GLCanvas3D.hpp b/src/slic3r/GUI/GLCanvas3D.hpp
+index 5fed562a9..67737e843 100644
+--- a/src/slic3r/GUI/GLCanvas3D.hpp
++++ b/src/slic3r/GUI/GLCanvas3D.hpp
+@@ -369,6 +369,11 @@ class GLCanvas3D
+         bool ignore_right_up;
+         bool rotating{ false };
+         bool panning{ false };
++        // The button driving a drag was pressed inside this canvas. Drags
++        // started elsewhere (e.g. on the sidebar sash) may still deliver
++        // motion events here and must not rotate or pan the scene.
++        bool left_down_in_canvas{ false };
++        bool pan_down_in_canvas{ false };
+ 
+         Mouse();
+ 

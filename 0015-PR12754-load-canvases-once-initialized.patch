@@ -1,0 +1,226 @@
+Upstream PR https://github.com/bambulab/BambuStudio/pull/12754 (open, not in v02.09.02.65), ported to v02.09.02.65 on 2026-12-29.
+2.9.2 moved the OpenGL startup from GUI_App::post_init() to run_deferred_gl_init(); the
+enable_render(true) of the postponed case moved there with it. Needed by 0017.
+
+diff --git a/src/slic3r/GUI/GCodeViewer.cpp b/src/slic3r/GUI/GCodeViewer.cpp
+index d12ebc390..d3a9d38ce 100644
+--- a/src/slic3r/GUI/GCodeViewer.cpp
++++ b/src/slic3r/GUI/GCodeViewer.cpp
+@@ -423,7 +423,13 @@ namespace Slic3r {
+                 const bool b_dirty = m_b_advanced_gcode_viewer_enabled != b_advanced_gcode_viewer_enabled;
+                 if (!m_p_renderer || b_dirty) {
+                     if (p_ogl_manager) {
+-                        if (p_ogl_manager->init_gl()) {
++                        // Do not force GL initialization here: this accessor can run
++                        // during startup before the canvas GL context has ever been
++                        // made current (e.g. on Wayland), which would compile all
++                        // shaders into whatever foreign context is current. GL init
++                        // is performed by the render path with the proper context
++                        // current; until then, defer creating the renderer.
++                        if (p_ogl_manager->is_gl_initialized()) {
+                             const auto& gl_version = p_ogl_manager->get_gl_info().get_formated_gl_version();
+                             if (b_advanced_gcode_viewer_enabled && gl_version >= 31) {
+                                 m_p_renderer = std::make_shared<gcode::AdvancedRenderer>();
+diff --git a/src/slic3r/GUI/GLCanvas3D.cpp b/src/slic3r/GUI/GLCanvas3D.cpp
+index 6b2677b1d..bba8a7bdc 100644
+--- a/src/slic3r/GUI/GLCanvas3D.cpp
++++ b/src/slic3r/GUI/GLCanvas3D.cpp
+@@ -1439,6 +1439,7 @@ wxDEFINE_EVENT(EVT_GLCANVAS_RENDER_TIMER, wxTimerEvent/*RenderTimerEvent*/);
+ wxDEFINE_EVENT(EVT_GLCANVAS_TOOLBAR_HIGHLIGHTER_TIMER, wxTimerEvent);
+ wxDEFINE_EVENT(EVT_GLCANVAS_GIZMO_HIGHLIGHTER_TIMER, wxTimerEvent);
+ wxDEFINE_EVENT(EVT_GLCANVAS_UPDATE, SimpleEvent);
++wxDEFINE_EVENT(EVT_GLCANVAS_INITIALIZED, SimpleEvent);
+ wxDEFINE_EVENT(EVT_CUSTOMEVT_TICKSCHANGED, wxCommandEvent);
+ wxDEFINE_EVENT(EVT_GLCANVAS_RESET_LAYER_HEIGHT_PROFILE, SimpleEvent);
+ wxDEFINE_EVENT(EVT_GLCANVAS_ADAPTIVE_LAYER_HEIGHT_PROFILE, Event<float>);
+@@ -2997,8 +2998,18 @@ void GLCanvas3D::render(bool only_init)
+     if (!_is_shown_on_screen() || !_set_current(true) || !wxGetApp().init_opengl())
+         return;
+ 
+-    if (!is_initialized() && !init())
+-        return;
++    if (!is_initialized()) {
++        if (!init())
++            return;
++        // The context is current and the canvas is initialized: perform the
++        // reload that was requested before, and let the owning view load
++        // what it has been holding back (see EVT_GLCANVAS_INITIALIZED).
++        if (m_reload_scene_pending) {
++            m_reload_scene_pending = false;
++            reload_scene(false);
++        }
++        post_event(SimpleEvent(EVT_GLCANVAS_INITIALIZED));
++    }
+     if (m_canvas_type == ECanvasType::CanvasView3D  && m_gizmos.get_current_type() == GLGizmosManager::Undefined) {
+         enable_return_toolbar(false);
+     }
+@@ -3716,8 +3727,11 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
+     if (m_canvas == nullptr || m_config == nullptr || m_model == nullptr)
+         return;
+ 
+-    if (!m_initialized)
++    if (!m_initialized) {
++        // Performed by render() once the canvas is initialized.
++        m_reload_scene_pending = true;
+         return;
++    }
+ 
+     _set_current(true);
+ 
+diff --git a/src/slic3r/GUI/GLCanvas3D.hpp b/src/slic3r/GUI/GLCanvas3D.hpp
+index 508b323a0..5fed562a9 100644
+--- a/src/slic3r/GUI/GLCanvas3D.hpp
++++ b/src/slic3r/GUI/GLCanvas3D.hpp
+@@ -204,6 +204,9 @@ wxDECLARE_EVENT(EVT_GLCANVAS_RENDER_TIMER, wxTimerEvent/*RenderTimerEvent*/);
+ wxDECLARE_EVENT(EVT_GLCANVAS_TOOLBAR_HIGHLIGHTER_TIMER, wxTimerEvent);
+ wxDECLARE_EVENT(EVT_GLCANVAS_GIZMO_HIGHLIGHTER_TIMER, wxTimerEvent);
+ wxDECLARE_EVENT(EVT_GLCANVAS_UPDATE, SimpleEvent);
++// Posted once by render() after init() succeeded, i.e. when the canvas and
++// its OpenGL context are ready to be loaded.
++wxDECLARE_EVENT(EVT_GLCANVAS_INITIALIZED, SimpleEvent);
+ wxDECLARE_EVENT(EVT_CUSTOMEVT_TICKSCHANGED, wxCommandEvent);
+ wxDECLARE_EVENT(EVT_GLCANVAS_RESET_LAYER_HEIGHT_PROFILE, SimpleEvent);
+ wxDECLARE_EVENT(EVT_GLCANVAS_ADAPTIVE_LAYER_HEIGHT_PROFILE, Event<float>);
+@@ -675,6 +678,11 @@ private:
+     // Screen is only refreshed from the OnIdle handler if it is dirty.
+     bool m_dirty;
+     bool m_initialized;
++    // A reload_scene() was requested before this canvas was initialized.
++    // The canvas becomes usable only once it is shown on screen, which under
++    // Wayland is at least one event-loop turn after it was shown; render()
++    // performs the reload right after init().
++    bool m_reload_scene_pending{ false };
+     //BBS: add flag to controll rendering
+     bool m_render_preview{ true };
+     bool m_enable_render { true };
+diff --git a/src/slic3r/GUI/GUI_App.cpp b/src/slic3r/GUI/GUI_App.cpp
+index 61f3f8282..b7c23f00d 100644
+--- a/src/slic3r/GUI/GUI_App.cpp
++++ b/src/slic3r/GUI/GUI_App.cpp
+@@ -1309,6 +1309,14 @@ void GUI_App::run_deferred_gl_init()
+     } else {
+         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " Found glcontext not ready, postpone the init";
+         perf_mark("startup.post_init.gl_postpone");
++        // The eager init above could not run, so rendering must stay enabled:
++        // the render path performs the same initialization lazily once the
++        // canvas is actually visible. Leaving it disabled here would keep the
++        // viewport blank for the whole session (on Wayland the canvas is never
++        // "shown on screen" at this point, because its wl_subsurface only
++        // exists after the widget is mapped, which cannot happen within the
++        // current event-loop turn).
++        gl->enable_render(true);
+     }
+ 
+     if (is_editor()) {
+diff --git a/src/slic3r/GUI/GUI_Preview.cpp b/src/slic3r/GUI/GUI_Preview.cpp
+index 5df8f1d1e..ea99cdae7 100644
+--- a/src/slic3r/GUI/GUI_Preview.cpp
++++ b/src/slic3r/GUI/GUI_Preview.cpp
+@@ -306,6 +306,15 @@ bool Preview::init(wxWindow* parent, Bed3D& bed, Model* model)
+ 
+     // sizer, m_canvas_widget
+     m_canvas_widget->Bind(wxEVT_KEY_DOWN, &Preview::update_layers_slider_from_canvas, this);
++    m_canvas_widget->Bind(EVT_GLCANVAS_INITIALIZED, [this](SimpleEvent&) {
++        if (!m_load_pending)
++            return;
++        // Load from the current state: the plater's preview-only mode, not
++        // the arguments of the call that was deferred. Loads that ran in
++        // between with other arguments did not load the viewer, otherwise
++        // the request would have been satisfied already.
++        load_print(false, wxGetApp().plater()->only_gcode_mode());
++    });
+ 
+     wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
+     main_sizer->Add(m_canvas_widget, 1, wxALL | wxEXPAND, 0);
+@@ -683,6 +692,14 @@ void Preview::load_print_as_fff(bool keep_z_range, bool only_gcode)
+         return;
+     }
+ 
++    if (!m_canvas->is_initialized()) {
++        // Nothing can be loaded into the canvas before it is initialized, and
++        // the sliders are derived from what it loaded. Keep m_loaded_print
++        // unset and repeat the load once the canvas reports initialization.
++        m_load_pending = true;
++        return;
++    }
++
+     // we require that there's at least one object and the posSlice step
+     // is performed on all of them(this ensures that _shifted_copies was
+     // populated and we know the number of layers)
+@@ -764,6 +781,7 @@ void Preview::load_print_as_fff(bool keep_z_range, bool only_gcode)
+             //BBS: add m_loaded_print logic
+             //m_loaded = true;
+             m_loaded_print = print;
++            m_load_pending = false;
+         }
+         else if (wxGetApp().is_editor()) {
+             // Load the initial preview based on slices, not the final G-code.
+diff --git a/src/slic3r/GUI/GUI_Preview.hpp b/src/slic3r/GUI/GUI_Preview.hpp
+index 263e9c5d1..8ce7a1fe3 100644
+--- a/src/slic3r/GUI/GUI_Preview.hpp
++++ b/src/slic3r/GUI/GUI_Preview.hpp
+@@ -118,6 +118,11 @@ class Preview : public BaseView
+     const Slic3r::PrintBase* m_loaded_print { nullptr };
+     //BBS: add only gcode mode
+     bool m_only_gcode { false };
++    // A load was requested while the canvas was not initialized yet (it
++    // becomes usable only once shown on screen, which under Wayland is at
++    // least one event-loop turn after the tab switch). Repeated on
++    // EVT_GLCANVAS_INITIALIZED; satisfied once the viewer has been loaded.
++    bool m_load_pending{ false };
+     bool m_reload_paint_after_background_process_apply{false};
+ 
+ public:
+diff --git a/src/slic3r/GUI/OpenGLManager.hpp b/src/slic3r/GUI/OpenGLManager.hpp
+index 9b6e885eb..54187a6fa 100644
+--- a/src/slic3r/GUI/OpenGLManager.hpp
++++ b/src/slic3r/GUI/OpenGLManager.hpp
+@@ -247,6 +247,7 @@ public:
+     ~OpenGLManager();
+ 
+     bool init_gl(bool popup_error = true);
++    bool is_gl_initialized() const { return m_gl_initialized; }
+     wxGLContext* init_glcontext(wxGLCanvas& canvas);
+ 
+     const std::shared_ptr<GLShaderProgram>& get_shader(const std::string& shader_name) const { return m_shaders_manager.get_shader(shader_name); }
+diff --git a/src/slic3r/GUI/Plater.cpp b/src/slic3r/GUI/Plater.cpp
+index 44026784d..b2b1bc42a 100644
+--- a/src/slic3r/GUI/Plater.cpp
++++ b/src/slic3r/GUI/Plater.cpp
+@@ -15634,12 +15634,17 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
+     background_process.fff_print()->set_nozzle_loaded_filament_info(nozzle_loaded_filament_info);
+ 
+     if ((invalidated == Print::APPLY_STATUS_CHANGED) || (invalidated == Print::APPLY_STATUS_INVALIDATED)) {
+-        // BBS: add only gcode mode
+-        q->set_only_gcode(false);
+         // A real slice-affecting change (only possible with printable model) means the
+-        // imported .gcode.3mf is no longer the payload; clear it so send re-exports.
+-        if (!model.objects.empty())
++        // imported .gcode / .gcode.3mf is no longer the payload; clear the preview-only
++        // modes so send re-exports. With an empty model the apply only reflects the
++        // preset configuration, which is not a change the user made to the imported
++        // G-code: leaving preview-only mode here would let a later switch to the
++        // preview reslice and discard the loaded G-code (see set_current_panel).
++        if (!model.objects.empty()) {
++            // BBS: add only gcode mode
++            q->set_only_gcode(false);
+             q->set_using_exported_file(false);
++        }
+     }
+ 
+     //BBS: add slicing related logs
+@@ -26404,7 +26409,13 @@ void Plater::load_gcode(const wxString& filename)
+     }
+     current_print.apply(this->model(), wxGetApp().preset_bundle->full_config(false, f_maps, f_volume_maps));
+ 
+-    if (p->preview->get_canvas3d()->get_gcode_layers_zs().empty()) {
++    // Judge the file by the processing result rather than by what the viewer
++    // has loaded: the preview canvas may not be initialized yet at this point
++    // (under Wayland it becomes usable only after the tab switch has been
++    // processed), in which case the viewer is loaded later.
++    const bool has_toolpaths = std::any_of(current_result->moves.begin(), current_result->moves.end(),
++        [](const GCodeProcessorResult::MoveVertex& move) { return move.type == EMoveType::Extrude; });
++    if (!has_toolpaths) {
+         MessageDialog(this, _L("The selected file") + ":\n" + filename + "\n" + _L("does not contain valid gcode."),
+             wxString(GCODEVIEWER_APP_NAME) + " - " + _L("Error occurs while loading G-code file"), wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
+         set_project_filename(DEFAULT_PROJECT_NAME);

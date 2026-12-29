@@ -1,0 +1,15 @@
+Upstream PR https://github.com/bambulab/BambuStudio/pull/13515 (open, not in v02.09.02.65); diff as of 2026-12-29.
+
+diff --git a/src/slic3r/GUI/GUI_ObjectList.cpp b/src/slic3r/GUI/GUI_ObjectList.cpp
+index 8727eceee..1bf817ad1 100644
+--- a/src/slic3r/GUI/GUI_ObjectList.cpp
++++ b/src/slic3r/GUI/GUI_ObjectList.cpp
+@@ -7440,7 +7440,7 @@ void ObjectList::set_extruder_for_selected_items(const int extruder)
+          * So, if Instance is selected, get its Object item and change it
+          */
+         ItemType sel_item_type = m_objects_model->GetItemType(sel_item);
+-        wxDataViewItem item = (sel_item_type & itInstance) ? m_objects_model->GetObject(item) : sel_item;
++        wxDataViewItem item = (sel_item_type & itInstance) ? m_objects_model->GetObject(sel_item) : sel_item;
+         ItemType type = m_objects_model->GetItemType(item);
+         if (type & itVolume) {
+             const int obj_idx = m_objects_model->GetObjectIdByItem(item);

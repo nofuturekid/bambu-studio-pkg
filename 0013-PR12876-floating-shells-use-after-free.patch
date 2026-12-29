@@ -1,0 +1,52 @@
+Upstream PR https://github.com/bambulab/BambuStudio/pull/12876 (open, not in v02.09.02.65); diff as of 2026-12-29.
+
+diff --git a/src/libslic3r/EdgeGrid.hpp b/src/libslic3r/EdgeGrid.hpp
+index 7b0b2d3f0..6bbc8b144 100644
+--- a/src/libslic3r/EdgeGrid.hpp
++++ b/src/libslic3r/EdgeGrid.hpp
+@@ -111,6 +111,13 @@ public:
+ 	void create(const std::vector<Points> &polygons, coord_t resolution) { this->create(polygons, resolution, false); }
+ 	void create(const ExPolygon &expoly, coord_t resolution);
+ 	void create(const ExPolygons &expolygons, coord_t resolution);
++	// The grid keeps pointers into the points it is created from and does not copy them, so the input has to outlive
++	// the grid. Reject temporaries, such as a brace-initialized { polyline.points }, at compile time.
++	void create(std::vector<Points> &&polylines_or_polygons, coord_t resolution, bool open) = delete;
++	void create(std::vector<Points> &&polygons, coord_t resolution) = delete;
++	void create(Polygons &&polygons, coord_t resolution) = delete;
++	void create(ExPolygon &&expoly, coord_t resolution) = delete;
++	void create(ExPolygons &&expolygons, coord_t resolution) = delete;
+ 
+ 	const std::vector<Contour>& contours() const { return m_contours; }
+ 
+diff --git a/src/libslic3r/Fill/FillFloatingConcentric.cpp b/src/libslic3r/Fill/FillFloatingConcentric.cpp
+index d8f4e1145..c464b4263 100644
+--- a/src/libslic3r/Fill/FillFloatingConcentric.cpp
++++ b/src/libslic3r/Fill/FillFloatingConcentric.cpp
+@@ -233,8 +233,12 @@ double interpolate_width(const ZPath& path,
+         size_t next_z_idx = path[next_idx].z();
+         width_next = line.get_width_at(next_z_idx);
+     }
+-    Point prev(path[prev_idx].x(), path[prev_idx].y());
+-    Point next(path[next_idx].x(), path[next_idx].y());
++    // Without a subject point on one side, interpolate from the end of the path on that side
++    // (path[-1] / path[size()] are outside the vector).
++    const int prev_pos_idx = std::max(prev_idx, 0);
++    const int next_pos_idx = std::min(next_idx, int(path.size()) - 1);
++    Point prev(path[prev_pos_idx].x(), path[prev_pos_idx].y());
++    Point next(path[next_pos_idx].x(), path[next_pos_idx].y());
+     Point curr(path[idx].x(), path[idx].y());
+     double d_total = (next - prev).cast<double>().norm();
+     double d_curr = (curr - prev).cast<double>().norm();
+@@ -693,9 +697,11 @@ FloatingThickPolylines FillFloatingConcentric::resplit_order_loops(Point curr_po
+             Polyline polyline = thick_polyline;
+             auto bbox_line = get_extents(polyline);
+ 
++            // The grid only references the points it is created from: they have to outlive it.
++            const std::vector<Points> grid_contours { polyline.points };
+             EdgeGrid::Grid grid;
+             grid.set_bbox(bbox_line);
+-            grid.create({ polyline.points }, scaled<coord_t>(10.), !all_extrusions[idx]->is_closed);
++            grid.create(grid_contours, scaled<coord_t>(10.), !all_extrusions[idx]->is_closed);
+             if (grid.has_intersecting_edges())
+                 is_self_intersect = true;
+         }

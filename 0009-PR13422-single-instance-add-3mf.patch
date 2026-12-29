@@ -1,0 +1,44 @@
+Upstream PR https://github.com/bambulab/BambuStudio/pull/13422 (open, not in v02.09.02.65); diff as of 2026-12-29.
+
+diff --git a/src/slic3r/GUI/Plater.cpp b/src/slic3r/GUI/Plater.cpp
+index 3e15b120b..44026784d 100644
+--- a/src/slic3r/GUI/Plater.cpp
++++ b/src/slic3r/GUI/Plater.cpp
+@@ -26957,8 +26957,8 @@ bool Plater::load_same_type_files(const wxArrayString &filenames) {
+         return true;
+     }
+ }
+-// Files handed to us by the OS: double-click, "Open with", or a file association. A 3mf always
+-// becomes the project here, Bambu project or not. load_files() cannot be used for that: it routes
++// Files handed to us by the OS: double-click, "Open with", or a file association. Into an empty
++// scene a 3mf becomes the project here, Bambu project or not. load_files() cannot be used for that: it routes
+ // a non-Bambu 3mf through open_3mf_file() to LoadType::LoadGeometry, which imports the meshes into
+ // the current scene and never names the project, so the title bar kept the "Untitled" that
+ // post_init() sets. A Bambu 3mf already reached load_project() this way, so this only changes
+@@ -26967,8 +26967,10 @@ bool Plater::load_same_type_files(const wxArrayString &filenames) {
+ // saving cannot overwrite the source file.
+ void Plater::open_files_from_desktop(const wxArrayString& filenames)
+ {
++    // With objects loaded the files go to load_files() as in 2.9.1: a plain 3mf is added, a Bambu project asks.
+     const bool open_as_project = filenames.GetCount() == 1
+-                              && boost::iends_with(into_u8(filenames.front()), ".3mf");
++                              && boost::iends_with(into_u8(filenames.front()), ".3mf")
++                              && is_empty_project();
+     BOOST_LOG_TRIVIAL(info) << "open files from desktop, " << KV(log_key::file_count, filenames.GetCount())
+                             << ", as project " << open_as_project;
+ 
+diff --git a/src/slic3r/GUI/Plater.hpp b/src/slic3r/GUI/Plater.hpp
+index dbb8c95aa..1138198f3 100644
+--- a/src/slic3r/GUI/Plater.hpp
++++ b/src/slic3r/GUI/Plater.hpp
+@@ -542,8 +542,8 @@ public:
+     bool load_svg(const wxArrayString &filenames, bool from_toolbar_or_file_menu = false);
+     bool load_same_type_files(const wxArrayString &filenames);
+     bool load_files(const wxArrayString& filenames);
+-    // Open files handed to us by the OS (double-click / file association): a 3mf always becomes
+-    // the project, unlike load_files(), which imports a non-Bambu 3mf into the current scene.
++    // Open files handed to us by the OS (double-click / file association): into an empty scene a
++    // 3mf becomes the project, unlike load_files(), which imports a non-Bambu 3mf into the scene.
+     void open_files_from_desktop(const wxArrayString& filenames);
+     void statistics_burial_data_once(std::string json_str);//Upload to the cloud immediately
+     void statistics_burial_data(std::string file_path);

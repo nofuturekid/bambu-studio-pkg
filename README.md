@@ -55,7 +55,7 @@ to stable under the same tag.
 
 ## What the package changes
 
-Crash fixes from open upstream pull requests, each dropped once a release contains it:
+Open upstream pull requests, each dropped once a release contains it:
 
 | Patch | Upstream                                                     | Fix                                                                                                                                                                                                                                                |
 | ----- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -64,6 +64,21 @@ Crash fixes from open upstream pull requests, each dropped once a release contai
 | 0005  | [#12472](https://github.com/bambulab/BambuStudio/pull/12472) | Use-after-free in the object list on GTK (Arrange).                                                                                                                                                                                                |
 | 0006  | [#12938](https://github.com/bambulab/BambuStudio/pull/12938) | Invalid D-Bus object path, a second instance aborts (SIGABRT). Merged upstream after 2.9.2.62.                                                                                                                                                     |
 | 0007  | [#12303](https://github.com/bambulab/BambuStudio/pull/12303) | Five GUI crash fixes ported from OrcaSlicer.                                                                                                                                                                                                       |
+| 0009  | [#13422](https://github.com/bambulab/BambuStudio/pull/13422) | With a single instance, a 3MF opened from the file manager is added to the open scene instead of replacing the project; a Bambu project asks.                                                                                                      |
+| 0010  | [#12506](https://github.com/bambulab/BambuStudio/pull/12506) | A dropdown closes before its selection is handled, so it no longer covers a dialog and holds the pointer.                                                                                                                                          |
+| 0011  | [#13515](https://github.com/bambulab/BambuStudio/pull/13515) | Crash changing the filament when instances are selected.                                                                                                                                                                                           |
+| 0012  | [#12358](https://github.com/bambulab/BambuStudio/pull/12358) | Skip Objects shows the bed image on the first open.                                                                                                                                                                                                |
+| 0013  | [#12876](https://github.com/bambulab/BambuStudio/pull/12876) | Use-after-free in floating vertical shells: the same project could give different G-code.                                                                                                                                                          |
+| 0014  | [#13678](https://github.com/bambulab/BambuStudio/pull/13678) | The 3D view keeps the keyboard focus after selecting an object (Delete, Ctrl+C, Ctrl+V).                                                                                                                                                           |
+| 0015  | [#12754](https://github.com/bambulab/BambuStudio/pull/12754) | The 3D canvases load only once initialized. Ported to 2.9.2; needed by 0017.                                                                                                                                                                       |
+| 0016  | [#12755](https://github.com/bambulab/BambuStudio/pull/12755) | Only drags started in the 3D view rotate or pan it.                                                                                                                                                                                                |
+| 0017  | [#11821](https://github.com/bambulab/BambuStudio/pull/11821) | Native Wayland, opt-in (see below). Ported to 2.9.2.                                                                                                                                                                                               |
+
+**Native Wayland** (0017) is off by default: enable Preferences > General > "Native Wayland
+(experimental)" and restart, or start with `GDK_BACKEND=wayland`. `GDK_BACKEND=x11` forces
+XWayland. The patch builds wxWidgets with EGL, so the 3D views use EGL instead of GLX under
+X11 too, and pins the wxWidgets fork to a commit (`deps/wxWidgets/wxWidgets.cmake`); move the
+pin when a new release needs a newer fork.
 
 Build fixes:
 
