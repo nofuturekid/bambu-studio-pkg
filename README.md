@@ -126,8 +126,10 @@ plugin closes file descriptor 8. Starting it with fd 8 taken avoids it:
   [`tests/cube-20mm.stl`](tests/cube-20mm.stl) headless with the `bambu-studio` CLI under
   `xvfb-run` (X1 Carbon, 0.20 mm Standard, Bambu PLA Basic system profiles; exit 0,
   `plate_1.gcode` with 100 layers, `result.json` with `return_code` 0, the project 3MF), and
-  start the GUI with the cube, which must still be running after 30 s. The CLI cannot render
-  its plate thumbnail in the container (GLFW finds no display it can use), so the slice is
+  start the GUI with the cube ([`ci/gui-start.sh`](ci/gui-start.sh)), as a native Wayland
+  client and under X11, in a headless `sway` with software rendering: a screenshot must show
+  the build plate and the cube in the 3D view, with no dialog open. The CLI cannot render its
+  plate thumbnail in the container (GLFW finds no display it can use), so the slice is
   checked, not the picture.
 - **Failures** (a patch does not apply, the build fails, the release tag is taken) open an
   issue titled `Build failed: <channel> <upstream tag>` with the failing stage, a log excerpt

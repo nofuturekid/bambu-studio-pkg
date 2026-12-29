@@ -8,8 +8,9 @@
 #      0.20 mm Standard and Bambu PLA Basic system profiles under xvfb-run; it must exit 0
 #      and write plate_1.gcode with 100 layers (20 mm / 0.2 mm), result.json with
 #      return_code 0 and the project 3MF;
-#   3. GUI start: the app opens the cube under xvfb-run and is still running after 30 s
-#      (no crash on start-up, where most of the patched GUI code runs).
+#   3. GUI start (ci/gui-start.sh), once as a native Wayland client and once under X11: the
+#      app opens the cube and a screenshot shows the build plate and the cube in the 3D view,
+#      with no dialog open.
 #
 # Mounts:  /work/pkg  ci/ and tests/ of the trusted commit (never seen by the build), read-only
 #          /out       the built package (exactly one *.pkg.tar.zst, copied out of the build's
@@ -31,7 +32,11 @@ retry() { # <command...>: up to three attempts, 30 s apart
 	return 1
 }
 pacman-key --init >/dev/null 2>&1
-retry pacman -Syu --noconfirm --needed --disable-sandbox xorg-server-xvfb xorg-xauth namcap >/dev/null
+retry pacman -Syu --noconfirm --needed --disable-sandbox xorg-server-xvfb xorg-xauth namcap \
+	sway xorg-xwayland grim imagemagick jq ttf-dejavu >/dev/null
+# The app stops with a dialog when the locale of its language is missing.
+printf 'en_US.UTF-8 UTF-8\nen_GB.UTF-8 UTF-8\n' >/etc/locale.gen
+locale-gen >/dev/null
 shopt -s nullglob
 pkgs=(/out/*.pkg.tar.zst)
 [ ${#pkgs[@]} -eq 1 ] || {
@@ -99,15 +104,9 @@ grep -qE '"return_code": 0,' "$out/result.json" || {
 echo "sliced: $(grep -c '^G1 ' "$out/plate_1.gcode") G1 moves, 100 layers"
 
 echo "--- GUI start"
-rc=0
-runuser -u smoke -- env HOME=/home/smoke XDG_RUNTIME_DIR=/tmp/xdg-smoke bash -c '
-	cd ~
-	timeout -s TERM 30 xvfb-run -a -s "-screen 0 1280x1024x24" bambu-studio --datadir ~/gui-data cube-20mm.stl' \
-	>/tmp/gui.log 2>&1 || rc=$?
-tail -n 20 /tmp/gui.log
-# 124: still running when timeout stopped it after 30 s, the expected outcome.
-[ "$rc" -eq 124 ] || {
-	echo "smoke: the GUI exited by itself within 30 s (exit $rc)" >&2
-	exit 1
-}
+install -d -o smoke -m 0755 /tmp/gui-start
+for mode in wayland x11; do
+	runuser -u smoke -- env HOME=/home/smoke \
+		bash /work/pkg/ci/gui-start.sh "$mode" /home/smoke/cube-20mm.stl /tmp/gui-start
+done
 echo "smoke test passed"
