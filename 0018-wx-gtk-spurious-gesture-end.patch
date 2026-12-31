@@ -1,0 +1,124 @@
+Backport of https://github.com/wxWidgets/wxWidgets/commit/e8bf4b6bc5ab (zoom and rotate only) to the
+wxWidgets fork pinned by 0017. Opening a modal dialog cancels the zoom gesture of the 3D view; the
+fork then reports the end of a gesture that never began, and the view zooms out around the pointer
+(click on "Add" in the toolbar). Drop once bambulab/wxWidgets contains the fix. Needs 0017.
+
+diff --git a/deps/wxWidgets/0003-gtk-spurious-gesture-end.patch b/deps/wxWidgets/0003-gtk-spurious-gesture-end.patch
+new file mode 100644
+index 0000000..f256ffa
+--- /dev/null
++++ b/deps/wxWidgets/0003-gtk-spurious-gesture-end.patch
+@@ -0,0 +1,93 @@
++diff --git a/src/gtk/window.cpp b/src/gtk/window.cpp
++index 893b8ea..7308f38 100644
++--- a/src/gtk/window.cpp
+++++ b/src/gtk/window.cpp
++@@ -2983,7 +2983,9 @@ enum TrackedGestures
++     two_finger_tap = 0x0001,
++     press_and_tap  = 0x0002,
++     horizontal_pan = 0x0004,
++-    vertical_pan   = 0x0008
+++    vertical_pan   = 0x0008,
+++    rotate         = 0x0010,
+++    zoom           = 0x0020
++ };
++ 
++ extern "C" {
++@@ -3193,6 +3195,12 @@ zoom_gesture_begin_callback(GtkGesture* gesture, GdkEventSequence* WXUNUSED(sequ
++     event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
++     event.SetGestureStart();
++ 
+++    wxWindowGesturesData* const data = wxWindowGestures::FromObject(win);
+++    if ( !data )
+++        return;
+++
+++    data->m_activeGestures |= zoom;
+++
++     // Save this point because the point obtained through gtk_gesture_get_bounding_box_center()
++     // in the "end" signal is not a zoom center
++     gs_lastGesturePoint = wxPoint(wxRound(x), wxRound(y));
++@@ -3205,6 +3213,16 @@ extern "C" {
++ static void
++ zoom_gesture_end_callback(GtkGesture* WXUNUSED(gesture), GdkEventSequence* WXUNUSED(sequence), wxWindowGTK* win)
++ {
+++    wxWindowGesturesData* const data = wxWindowGestures::FromObject(win);
+++    if ( !data )
+++        return;
+++
+++    // Ignore the signal if the gesture isn't active
+++    if ( !(data->m_activeGestures & zoom) )
+++    {
+++        return;
+++    }
+++
++     wxZoomGestureEvent event(win->GetId());
++ 
++     event.SetEventObject(win);
++@@ -3212,6 +3230,8 @@ zoom_gesture_end_callback(GtkGesture* WXUNUSED(gesture), GdkEventSequence* WXUNU
++     event.SetGestureEnd();
++     event.SetZoomFactor(gs_lastScale);
++ 
+++    data->m_activeGestures &= ~zoom;
+++
++     win->GTKProcessEvent(event);
++ }
++ }
++@@ -3233,6 +3253,12 @@ rotate_gesture_begin_callback(GtkGesture* gesture, GdkEventSequence* WXUNUSED(se
++     event.SetPosition(wxPoint(wxRound(x), wxRound(y)));
++     event.SetGestureStart();
++ 
+++    wxWindowGesturesData* const data = wxWindowGestures::FromObject(win);
+++    if ( !data )
+++        return;
+++
+++    data->m_activeGestures |= rotate;
+++
++     // Save this point because the point obtained through gtk_gesture_get_bounding_box_center()
++     // in the "end" signal is not a rotation center
++     gs_lastGesturePoint = wxPoint(wxRound(x), wxRound(y));
++@@ -3274,6 +3300,16 @@ extern "C" {
++ static void
++ rotate_gesture_end_callback(GtkGesture* WXUNUSED(gesture), GdkEventSequence* WXUNUSED(sequence), wxWindowGTK* win)
++ {
+++    wxWindowGesturesData* const data = wxWindowGestures::FromObject(win);
+++    if ( !data )
+++        return;
+++
+++    // Ignore the signal if the gesture isn't active
+++    if ( !(data->m_activeGestures & rotate) )
+++    {
+++        return;
+++    }
+++
++     wxRotateGestureEvent event(win->GetId());
++ 
++     event.SetEventObject(win);
++@@ -3281,6 +3317,8 @@ rotate_gesture_end_callback(GtkGesture* WXUNUSED(gesture), GdkEventSequence* WXU
++     event.SetGestureEnd();
++     event.SetRotationAngle(gs_lastAngle);
++ 
+++    data->m_activeGestures &= ~rotate;
+++
++     win->GTKProcessEvent(event);
++ }
++ }
+diff --git a/deps/wxWidgets/wxWidgets.cmake b/deps/wxWidgets/wxWidgets.cmake
+index c4f4476..3384b52 100644
+--- a/deps/wxWidgets/wxWidgets.cmake
++++ b/deps/wxWidgets/wxWidgets.cmake
+@@ -35,10 +35,14 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+     # of being skipped in an existing dependency build.
+     set(_wx_git_tag 988b1d16116b18285384f79e7baac386f7a5cc06)
+     set(_wx_patch ${CMAKE_CURRENT_LIST_DIR}/0002-fix-wayland-egl-subsurface.patch)
++    # Backport of wxWidgets e8bf4b6bc5ab: no GestureEnd event for a gesture that never began.
++    set(_wx_gesture_patch ${CMAKE_CURRENT_LIST_DIR}/0003-gtk-spurious-gesture-end.patch)
+     file(SHA256 ${_wx_patch} _wx_patch_hash)
++    file(SHA256 ${_wx_gesture_patch} _wx_gesture_patch_hash)
++    string(SHA256 _wx_patch_hash "${_wx_patch_hash}${_wx_gesture_patch_hash}")
+     string(SUBSTRING ${_wx_patch_hash} 0 16 _wx_patch_hash)
+     set(_wx_patch_marker WXWIDGETS_PATCHED_${_wx_patch_hash})
+-    set(_patch_cmd PATCH_COMMAND sh -c "test -f ${_wx_patch_marker} || (${GIT_EXECUTABLE} reset -q --hard && ${GIT_EXECUTABLE} apply --verbose ${_wx_patch} && touch ${_wx_patch_marker})")
++    set(_patch_cmd PATCH_COMMAND sh -c "test -f ${_wx_patch_marker} || (${GIT_EXECUTABLE} reset -q --hard && ${GIT_EXECUTABLE} apply --verbose ${_wx_patch} ${_wx_gesture_patch} && touch ${_wx_patch_marker})")
+ else ()
+     set(_patch_cmd "")
+ endif ()

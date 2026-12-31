@@ -80,6 +80,12 @@ XWayland. The patch builds wxWidgets with EGL, so the 3D views use EGL instead o
 X11 too, and pins the wxWidgets fork to a commit (`deps/wxWidgets/wxWidgets.cmake`); move the
 pin when a new release needs a newer fork.
 
+**Toolbar zoom jump** (0018) backports wxWidgets
+[e8bf4b6bc5ab](https://github.com/wxWidgets/wxWidgets/commit/e8bf4b6bc5ab7c5c3a85af03600875c24b46587c)
+to that fork: a click on "Add" in the toolbar opens a modal dialog, GTK cancels a zoom gesture
+that never began, and the 3D view zoomed out around the button. Drop it once
+bambulab/wxWidgets contains the fix.
+
 Build fixes:
 
 - **0001** does not link the deprecated libOSMesa (from the AUR package).
